@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://rattlecolator.xyz"><img src="assets/banner.png" alt="Rattlecolator: toly's Percolator, written in Anthropic's Rattle, running on Solana" width="100%"></a>
+  <a href="https://rattlecolator.xyz"><img src="docs/assets/banner@2x.png" alt="Rattlecolator: toly's Percolator, written in Anthropic's Rattle, running on Solana" width="100%"></a>
 </p>
 
 <p align="center">
