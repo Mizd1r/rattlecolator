@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://rattlecolator.xyz"><img alt="Solana mainnet" src="https://img.shields.io/badge/Solana-mainnet-F65A27?style=flat-square"></a>
-  <a href="https://github.com/anthropics/rattle"><img alt="Written in Rattle" src="https://img.shields.io/badge/written%20in-Rattle-F65A27?style=flat-square"></a>
-  <a href="https://github.com/RattleSolana/rattlec/tree/109dccc01e11351735b1d96b33fba8f4c6960118"><img alt="rattlec 109dccc" src="https://img.shields.io/badge/rattlec-109dccc-B4502C?style=flat-square"></a>
-  <a href="results/README.md"><img alt="toly fixtures 19/19" src="https://img.shields.io/badge/toly%20fixtures-19%2F19-F65A27?style=flat-square"></a>
-  <a href="results/README.md#diff-test"><img alt="diff-test 0 mismatches" src="https://img.shields.io/badge/diff--test-0%20mismatches-F65A27?style=flat-square"></a>
-  <a href="docs/VERIFY.md"><img alt="on-chain = source" src="https://img.shields.io/badge/on--chain-%3D%20source-1A1311?style=flat-square"></a>
+  <a href="https://rattlecolator.xyz"><img alt="Solana mainnet" src="https://img.shields.io/badge/Solana-mainnet-F65A27?style=flat-square&labelColor=1A1311"></a>
+  <a href="https://github.com/anthropics/rattle"><img alt="Written in Rattle" src="https://img.shields.io/badge/written%20in-Rattle-F65A27?style=flat-square&labelColor=1A1311"></a>
+  <a href="https://github.com/RattleSolana/rattlec/tree/109dccc01e11351735b1d96b33fba8f4c6960118"><img alt="rattlec 109dccc" src="https://img.shields.io/badge/rattlec-109dccc-B4502C?style=flat-square&labelColor=1A1311"></a>
+  <a href="results/README.md"><img alt="toly fixtures 19/19" src="https://img.shields.io/badge/toly%20fixtures-19%2F19-F65A27?style=flat-square&labelColor=1A1311"></a>
+  <a href="results/README.md#diff-test"><img alt="diff-test 0 mismatches" src="https://img.shields.io/badge/diff--test-0%20mismatches-F65A27?style=flat-square&labelColor=1A1311"></a>
+  <a href="docs/VERIFY.md"><img alt="on-chain = source" src="https://img.shields.io/badge/on--chain-%3D%20source-B4502C?style=flat-square&labelColor=1A1311"></a>
   <a href="https://github.com/Mizd1r/rattlecolator/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Mizd1r/rattlecolator/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-1A1311?style=flat-square"></a>
+  <a href="LICENSE"><img alt="Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-B4502C?style=flat-square&labelColor=1A1311"></a>
 </p>
 
 <h3 align="center">toly’s Percolator, written in Anthropic’s Rattle, running on Solana.</h3>
