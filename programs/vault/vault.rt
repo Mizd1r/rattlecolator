@@ -1,0 +1,561 @@
+#![dialect(Rust)]
+//! PercolatorVault на rattlec: очередь вывода (кандидат этапа 1.2).
+//!
+//! Порт `percolator-lean` `Percolator/PercolatorVault.lean` (тот же коммит, что ins): операции
+//! очереди вывода и оценка NAV портфеля `loadFreshPvNav` (со сверкой ног с живыми рынками).
+//! Номера операций, порядок аккаунтов, смещения, коды ошибок, порядок проверок и события
+//! перенесены построчно; у каждой функции имя обработчика Lean.
+//!
+//!   op 5 RequestWithdrawVault       [vault W, receipt W, owner S, vaultPfl, percProg, (рынки ног...)]
+//!                                   data [5, reqShares u64]       событие 65 (req, unlock, cap, slot)
+//!   op 6 CancelWithdrawVault        [vault W, receipt W, owner S] data [6]
+//!                                   событие 66 (oldPend, newPend, slot, 0)
+//!   op 9 SettleMaturedWithdrawVault [vault W, receipt W, owner W, destTok W, dex W, vaultPfl W,
+//!                                    vaultAuthPda, mint, dexVault W, tokProg, percProg, (рынки...)]
+//!                                   data [9]   без подписи; выплата CPI в Core op 7 с подписью
+//!                                   PDA ["pvlt", vault, bump]; события нет (как в Lean)
+//!
+//! Остальные операции Vault (0 InitVault, 1 SetVaultMatcher, 2 Deposit, 3 Withdraw, 4 Takeover,
+//! 7/8 AMM exit) здесь НЕ написаны: отказ кодом 123 (invalidInstruction), как у неизвестной op.
+//!
+//! Осознанные отличия от Lean (см. app/README.md):
+//!   1. Только классический SPL Token (решение владельца): tokProg Token-2022 = 120, токен-аккаунт
+//!      получателя у Token-2022 = 505 (feeTokBad), в тех же местах проверки.
+//!   2. op 9 при открытых позициях (portfolio.totalIm != 0): сверка спота с AMM-матчером и
+//!      оракул-фидом (`pvCheckDepositSpotAligned`, OracleAmmMatcher + OracleAdapter) не перенесена,
+//!      отказ кодом 507 (matcherNotAllowed). С Core-заглушкой totalIm всегда 0.
+//!   3. Не больше 32 аккаунтов в op 5 и op 9 (таблица разбора), иначе InvalidInstructionData
+//!      (в Lean предела нет, но больше 11 + 8 рынков смысла не имеет).
+//!   4. CPI в Core передаёт ещё AccountInfo самой программы Core (как ins), Lean не передаёт.
+//!
+//! Контракты (requires/ensures) не написаны, прувером Rattle не проверялось.
+
+use sol::*;
+
+#[path = "../../vendor/rattlec-109dccc/lib/cpi.rt"]
+mod cpi;
+use cpi::*;
+#[path = "../common/accounts.rt"]
+mod accounts;
+use accounts::*;
+#[path = "../common/layout.rt"]
+mod layout;
+use layout::*;
+
+// ---- VErr (PercolatorVault.lean)
+const V_LOCKUP: u64 = 501;
+const V_PROGMM: u64 = 503;
+const V_PFLMM: u64 = 504;
+const V_FEETOK: u64 = 505;
+const V_VAULTMM: u64 = 506;
+const V_MATCHER: u64 = 507;
+const V_IMCAP: u64 = 510;
+const V_NOTREQ: u64 = 512;
+const V_EXCEEDS: u64 = 513;
+const V_TIMER: u64 = 514;
+const V_PENDING: u64 = 515;
+// PErr, которых нет в layout.rt
+const E_ORACLE_STALE: u64 = 106;
+
+const MAGIC_PVAULT: u32 = 0x544C5650; // "PVLT"
+const MAGIC_PVREC: u32 = 0x524C5650; // "PVLR"
+const TAG_PV_AUTH: u32 = 0x746C7670; // "pvlt"
+const DEAD_PV_SHARES: u64 = 1000;
+const EVT_PV_REQ_WITHDRAW: u64 = 65;
+const EVT_PV_CANCEL_WITHDRAW: u64 = 66;
+const PV_SIZE: u64 = 304;
+const PVREC_SIZE: u64 = 152;
+const PFL_SIZE: u64 = 976;
+const MKT_SIZE: u64 = 464;
+const DEX_SIZE: u64 = 136;
+const POS_SCALE: u64 = 1000000;
+const SIDE_LONG: u8 = 1;
+const STATUS_RESOLVED: u8 = 2;
+const OP_WITHDRAW_COLLATERAL: u64 = 7;
+
+// Свой буфер CPI (до 7 + 8 аккаунтов + программа): lib/cpi.rt держит только 8 AccountInfo.
+const VIX: u64 = 0x3_0000_1000;
+const VMETAS: u64 = 0x3_0000_1040; // 16 x 16
+const VINFOS: u64 = 0x3_0000_1140; // 17 x 56
+const VDATA: u64 = 0x3_0000_1500; // 9 байт
+const VSEEDS: u64 = 0x3_0000_1520; // 3 x 16
+const VSIGNERS: u64 = 0x3_0000_1560; // 1 x 16
+const VTAG: u64 = 0x3_0000_1580; // "pvlt" + bump
+
+fn token_program_id() -> u64 {
+    b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9".as_ptr()
+}
+
+// ---- арифметика LeanSVM.Math
+// satMul64
+fn sat_mul(a: u64, b: u64) -> u64 { if a == 0 { 0 } else if b <= u64::MAX / a { a * b } else { u64::MAX } }
+// mulDiv64Ceil: (ok, value); ok = false это ArithmeticOverflow
+fn mul_div_ceil_ok(a: u64, b: u64, d: u64) -> bool {
+    if d == 0 { return false; }
+    if a == 0 || b == 0 { return true; }
+    let p = (a as u128) * (b as u128);
+    let q = p / (d as u128);
+    if !fits(q) { return false; }
+    if p % (d as u128) == 0 { return true; }
+    (q as u64) < u64::MAX
+}
+fn mul_div_ceil(a: u64, b: u64, d: u64) -> u64 {
+    if a == 0 || b == 0 { return 0; }
+    let p = (a as u128) * (b as u128);
+    let q = (p / (d as u128)) as u64;
+    if p % (d as u128) == 0 { q } else { q + 1 }
+}
+
+// checkPvVault
+fn check_pv_vault(v: u64) -> u64 {
+    if !key_eq(owner(v), prog_key()) { return E_OWNER; }
+    if dlen(v) != PV_SIZE { return E_ACCDATA; }
+    if magic_of(v) != MAGIC_PVAULT { return E_MAGIC; }
+    0
+}
+
+// квитанция r: владелец программа, размер, магия, привязка к vault v и владельцу o
+fn check_pv_receipt(r: u64, v: u64, o: u64) -> u64 {
+    if !key_eq(owner(r), prog_key()) { return E_OWNER; }
+    if dlen(r) != PVREC_SIZE { return E_ACCDATA; }
+    if magic_of(r) != MAGIC_PVREC { return E_MAGIC; }
+    let rc = PvReceipt::at(dat(r));
+    if !key_eq(rc.vault.as_ptr(), key(v)) { return V_VAULTMM; }
+    if !key_eq(rc.owner.as_ptr(), key(o)) { return E_OWNERMM; }
+    0
+}
+
+// --------------------------------------------------------------- NAV портфеля (loadFreshPvNav)
+// Ошибка в старших словах возврата не помещается рядом с суммой, поэтому результат кладём сюда.
+const NAV_OUT: u64 = 0x3_0000_15C0; // [totCap u64, navDep u64]
+
+// pvComputeMarginWithAdlFloor: (ok, r) через NAV_OUT+16
+fn adl_dust_margin(eff: u64, oi: u64, raw: u64) -> u64 {
+    if raw == 0 || oi >= raw || eff == 0 { 0 } else { (eff - 1) / 2000000 + 1 }
+}
+fn margin_with_adl_floor(eff: u64, oi: u64, raw: u64, mark: u64, bps: u64, floor: u64) -> u64 {
+    if eff == 0 { store_u64(NAV_OUT + 16, 0); return 0; }
+    if !mul_div_ceil_ok(eff, mark, POS_SCALE) { return E_OVERFLOW; }
+    let a = mul_div_ceil(eff, mark, POS_SCALE);
+    if !mul_div_ceil_ok(a, bps, BPS_DEN) { return E_OVERFLOW; }
+    let r0 = mul_div_ceil(a, bps, BPS_DEN);
+    let dm = adl_dust_margin(eff, oi, raw);
+    if r0 > u64::MAX - dm { return E_OVERFLOW; }
+    let r = r0 + dm;
+    store_u64(NAV_OUT + 16, if r < floor { floor } else { r });
+    0
+}
+
+// verifyLegMarketEntryKLoop: ищет рынок ноги среди хвостовых аккаунтов [first, first + rem)
+// mode 0 = lax (op 9), 2 = strict только для активного рынка (op 5)
+fn verify_leg_market(l: &Leg, perc: u64, cur_slot: u64, first: u64, rem: u64, mode: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < rem {
+        let m = first + i;
+        if is_dup(m) { return E_ALIAS; }
+        if key_eq(key(m), l.market.as_ptr()) {
+            if !key_eq(owner(m), perc) { return E_OWNER; }
+            if dlen(m) != MKT_SIZE { return E_ACCDATA; }
+            if magic_of(m) != MAGIC_MARKET { return E_MAGIC; }
+            let mk = Market::at(dat(m));
+            let long = l.side == SIDE_LONG;
+            let k_side = if long { mk.k_long } else { mk.k_short };
+            if l.entry_k != k_side { return E_STALE_LEG; }
+            let last_orac = mk.last_oracle_slot;
+            let need_strict = mode == 1 || (mode == 2 && mk.status == STATUS_ACTIVE);
+            if need_strict {
+                if last_orac != cur_slot { return E_ORACLE_STALE; }
+                if l.post_oracle != 1 { return E_STALE_LEG; }
+            } else {
+                if !(last_orac != cur_slot || l.post_oracle == 1) { return E_STALE_LEG; }
+            }
+            let raw_b = l.raw_basis;
+            let oi_side = if long { mk.oi_long } else { mk.oi_short };
+            let raw_side = if long { mk.raw_basis_long } else { mk.raw_basis_short };
+            let mut eff_raw: u64 = 0;
+            if raw_side == 0 {
+                eff_raw = 0;
+            } else if oi_side >= raw_side {
+                eff_raw = raw_b;
+            } else {
+                if !mul_div_ceil_ok(raw_b, oi_side, raw_side) { return E_OVERFLOW; }
+                eff_raw = mul_div_ceil(raw_b, oi_side, raw_side);
+            }
+            let min_mm = mk.min_mm;
+            let rm = margin_with_adl_floor(eff_raw, oi_side, raw_side, mk.mark_price, mk.mm_bps, min_mm);
+            if rm != 0 { return rm; }
+            let exp0 = load_u64(NAV_OUT + 16);
+            let exp = if raw_b > 0 && exp0 < min_mm { min_mm } else { exp0 };
+            if l.cached_mm != exp { return E_STALE_LEG; }
+            return 0;
+        }
+        i += 1;
+    }
+    E_STALE_LEG
+}
+
+// loadFreshPvNav: портфель vault (pfl) того же Core (perc), все 8 ног свежие, сумма posPnl.
+// Пишет (totCap = capital + totalLockedMm, navDep = totCap + Σ posPnl) в NAV_OUT.
+fn load_fresh_pv_nav(v: &PVault, pfl: u64, perc: u64, first: u64, n_mkts: u64, cur_slot: u64, mode: u64) -> u64 {
+    if !key_eq(key(pfl), v.vault_portfolio.as_ptr()) { return V_PFLMM; }
+    if !key_eq(owner(pfl), key(perc)) { return E_OWNER; }
+    if dlen(pfl) != PFL_SIZE { return E_ACCDATA; }
+    if magic_of(pfl) != MAGIC_PORTFOLIO { return E_MAGIC; }
+    let f = Portfolio::at(dat(pfl));
+    // scanPvPflPosPnlLoop
+    let mut acc: u64 = 0;
+    let mut i: u64 = 0;
+    while i < MAX_LEGS {
+        let l = &f.legs[i];
+        if l.active != 0 {
+            if l.side != SIDE_FLAT {
+                if l.last_refresh_slot != cur_slot { return E_STALE_LEG; }
+                if l.bankrupt_mark != 0 { return E_MARGIN; }
+                let r = verify_leg_market(l, key(perc), cur_slot, first, n_mkts, mode);
+                if r != 0 { return r; }
+            }
+            if acc > u64::MAX - l.pos_pnl { return E_OVERFLOW; }
+            acc = acc + l.pos_pnl;
+        }
+        i += 1;
+    }
+    let free_cap = f.capital;
+    let locked = f.total_locked_mm;
+    if free_cap > u64::MAX - locked { return E_OVERFLOW; }
+    let tot_cap = free_cap + locked;
+    if tot_cap > u64::MAX - acc { return E_OVERFLOW; }
+    store_u64(NAV_OUT, tot_cap);
+    store_u64(NAV_OUT + 8, tot_cap + acc);
+    0
+}
+
+// ---------------------------------------------------------------- Op 5 RequestWithdrawVault
+fn request_withdraw_vault(n: u64) -> u64 {
+    if n < 5 { return E_IXDATA; }
+    if !no_dups(5) { return E_ALIAS; }
+    // Update2.run: длина данных, затем requestQuery
+    if ix_len() < 9 { return E_IXDATA; }
+    if key_eq(key(0), key(1)) { return E_ALIAS; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    if !signer(2) { return E_SIG; }
+    let vc = check_pv_vault(0);
+    if vc != 0 { return vc; }
+    let v = PVault::at(dat(0));
+    if !key_eq(key(4), v.perc_prog.as_ptr()) { return V_PROGMM; }
+    if !key_eq(owner(1), prog_key()) { return E_OWNER; }
+    if dlen(1) != PVREC_SIZE { return E_ACCDATA; }
+    if magic_of(1) != MAGIC_PVREC { return E_MAGIC; }
+    let rc = PvReceipt::at(dat(1));
+    if !key_eq(rc.vault.as_ptr(), key(0)) { return V_VAULTMM; }
+    if !key_eq(rc.owner.as_ptr(), key(2)) { return E_OWNERMM; }
+    let req = ixd64(1);
+    let cur_sh = rc.shares;
+    let tot_sh = v.total_shares;
+    if !(req > 0 && req <= cur_sh && cur_sh <= tot_sh && tot_sh - req >= DEAD_PV_SHARES) { return E_FUNDS; }
+    if rc.pending_withdraw_shares != 0 { return V_PENDING; }
+    if !key_eq(key(3), v.vault_portfolio.as_ptr()) { return V_PFLMM; }
+    if !key_eq(owner(3), key(4)) { return E_OWNER; }
+    if dlen(3) != PFL_SIZE { return E_ACCDATA; }
+    if magic_of(3) != MAGIC_PORTFOLIO { return E_MAGIC; }
+    let delay = v.withdraw_delay_slots;
+    let old_pend = v.total_pending_shares;
+    let last_slot = rc.last_accrual_slot;
+    let cum = rc.cum_share_slots;
+    let f = Portfolio::at(dat(3));
+    let free_cap = f.capital;
+    let locked = f.total_locked_mm;
+
+    // requestClock: слот, затем свежесть ног (liveMarkMode 2); NAV отсюда не используется
+    let slot = slot();
+    if n > MAX_ACC { return E_IXDATA; } // предел таблицы разбора (отличие 3)
+    let nl = load_fresh_pv_nav(v, 3, 4, 5, n - 5, slot, 2);
+    if nl != 0 { return nl; }
+
+    // requestComputeRun
+    if slot > u64::MAX - delay { return E_OVERFLOW; }
+    let unlock = slot + delay;
+    if free_cap > u64::MAX - locked { return E_OVERFLOW; }
+    let tot_cap = free_cap + locked;
+    let mut cap: u64 = 0;
+    if tot_cap != 0 {
+        if !mul_div_ok(req, tot_cap, tot_sh) { return E_OVERFLOW; }
+        cap = mul_div(req, tot_cap, tot_sh);
+    }
+    if old_pend > u64::MAX - req { return E_OVERFLOW; }
+    let new_pend = old_pend + req;
+    let dt = if slot > last_slot { slot - last_slot } else { 0 };
+    let new_cum = sat_add(cum, sat_mul(cur_sh, dt));
+
+    // записи: vault, затем квитанция, затем событие
+    v.total_pending_shares = new_pend;
+    rc.cum_share_slots = new_cum;
+    rc.last_accrual_slot = slot;
+    rc.pending_withdraw_shares = req;
+    rc.withdraw_request_slot = slot;
+    rc.withdraw_unlock_slot = unlock;
+    rc.exit_cap_payout = cap;
+    log_u64(EVT_PV_REQ_WITHDRAW, req, unlock, cap, slot);
+    0
+}
+
+// ---------------------------------------------------------------- Op 6 CancelWithdrawVault
+fn cancel_withdraw_vault(n: u64) -> u64 {
+    // parseStrict3 (дубликат = aliasedAccounts)
+    if n < 3 { return E_KEYS; }
+    if !no_dups(3) { return E_ALIAS; }
+    // cancelQuery
+    if key_eq(key(0), key(1)) { return E_ALIAS; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    if !signer(2) { return E_SIG; }
+    let vc = check_pv_vault(0);
+    if vc != 0 { return vc; }
+    let rcc = check_pv_receipt(1, 0, 2);
+    if rcc != 0 { return rcc; }
+    let v = PVault::at(dat(0));
+    let rc = PvReceipt::at(dat(1));
+    let old_pend = rc.pending_withdraw_shares;
+    let cur_pend = v.total_pending_shares;
+    let shares = rc.shares;
+    let last_slot = rc.last_accrual_slot;
+    let cum = rc.cum_share_slots;
+    let slot = slot();
+    // cancelCompute
+    if cur_pend < old_pend { return E_OVERFLOW; }
+    let new_pend = cur_pend - old_pend;
+    let active = if shares >= old_pend { shares - old_pend } else { 0 };
+    let dt = if slot > last_slot { slot - last_slot } else { 0 };
+    let new_cum = sat_add(cum, sat_mul(active, dt));
+    v.total_pending_shares = new_pend;
+    rc.cum_share_slots = new_cum;
+    rc.last_accrual_slot = slot;
+    rc.pending_withdraw_shares = 0;
+    rc.withdraw_request_slot = 0;
+    rc.withdraw_unlock_slot = 0;
+    rc.exit_cap_payout = 0;
+    rc.start_slot = slot;
+    log_u64(EVT_PV_CANCEL_WITHDRAW, old_pend, new_pend, slot, 0);
+    0
+}
+
+// ---------------------------------------------------------------- CPI в Core op 7 (cpiVaultTransfer7)
+fn vmeta(i: u64, acc: u64, w: bool, s: bool) {
+    let at = VMETAS + i * 16;
+    store_u64(at, key(acc));
+    store_u8(at + 8, w as u8);
+    store_u8(at + 9, s as u8);
+}
+fn vinfo(i: u64, acc: u64) {
+    let h = hdr(acc);
+    let at = VINFOS + i * 56;
+    store_u64(at, h + ACC_KEY);
+    store_u64(at + 8, h + ACC_LAMPORTS);
+    store_u64(at + 16, load_u64(h + ACC_DATA_LEN));
+    store_u64(at + 24, h + ACC_DATA);
+    store_u64(at + 32, h + ACC_OWNER);
+    store_u64(at + 40, load_u64(entry_after(h) - 8));
+    store_u8(at + 48, load_u8(h + ACC_IS_SIGNER));
+    store_u8(at + 49, load_u8(h + ACC_IS_WRITABLE));
+    store_u8(at + 50, load_u8(h + ACC_EXECUTABLE));
+}
+
+// [dex W, pfl W, auth S, destTok W, mint, dexVault W, tokProg] + n_trail рынков (только чтение),
+// подпись PDA ["pvlt", vault, bump]
+fn cpi_withdraw_collateral(amount: u64, first: u64, n_trail: u64) -> u64 {
+    if n_trail > MAX_LEGS { return E_PARAMS; }
+    store_u8(VDATA, OP_WITHDRAW_COLLATERAL as u8);
+    store_u64(VDATA + 1, amount);
+    vmeta(0, 4, true, false);
+    vmeta(1, 5, true, false);
+    vmeta(2, 6, false, true);
+    vmeta(3, 3, true, false);
+    vmeta(4, 7, false, false);
+    vmeta(5, 8, true, false);
+    vmeta(6, 9, false, false);
+    vinfo(0, 4);
+    vinfo(1, 5);
+    vinfo(2, 6);
+    vinfo(3, 3);
+    vinfo(4, 7);
+    vinfo(5, 8);
+    vinfo(6, 9);
+    let mut i: u64 = 0;
+    while i < n_trail {
+        // appendTrailReadonlyLoop: хвостовой рынок не дубликат
+        if is_dup(first + i) { return E_ALIAS; }
+        vmeta(7 + i, first + i, false, false);
+        vinfo(7 + i, first + i);
+        i += 1;
+    }
+    let n_accs = 7 + n_trail;
+    vinfo(n_accs, 10); // программа Core
+    // writePvPdaSeeds: ["pvlt", vault, bump]
+    store_u32(VTAG, TAG_PV_AUTH);
+    store_u8(VTAG + 4, load_u8(dat(0) + 4));
+    store_u64(VSEEDS, VTAG);
+    store_u64(VSEEDS + 8, 4);
+    store_u64(VSEEDS + 16, key(0));
+    store_u64(VSEEDS + 24, 32);
+    store_u64(VSEEDS + 32, VTAG + 4);
+    store_u64(VSEEDS + 40, 1);
+    store_u64(VSIGNERS, VSEEDS);
+    store_u64(VSIGNERS + 8, 3);
+    store_u64(VIX, key(10));
+    store_u64(VIX + 8, VMETAS);
+    store_u64(VIX + 16, n_accs);
+    store_u64(VIX + 24, VDATA);
+    store_u64(VIX + 32, 9);
+    invoke_signed(VIX, VINFOS, n_accs + 1, VSIGNERS, 1)
+}
+
+// ---------------------------------------------------------------- Op 9 SettleMaturedWithdrawVault
+fn settle_matured_withdraw_vault(n: u64) -> u64 {
+    if !(n >= 11 && ix_len() >= 1) { return E_IXDATA; }
+    if !no_dups(11) { return E_ALIAS; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    if !writable(2) { return E_ACCDATA; }
+    if key_eq(key(1), key(2)) { return E_ALIAS; }
+    let vc = check_pv_vault(0);
+    if vc != 0 { return vc; }
+    let v = PVault::at(dat(0));
+    if !key_eq(key(10), v.perc_prog.as_ptr()) { return V_PROGMM; }
+    if !key_eq(key(4), v.dex.as_ptr()) { return E_CORE_DEXMM; }
+    if !key_eq(key(9), token_program_id()) { return E_TOKPROG; } // только SPL Token (Lean: ещё Token-2022)
+
+    if !key_eq(owner(1), prog_key()) { return E_OWNER; }
+    if dlen(1) != PVREC_SIZE { return E_ACCDATA; }
+    if magic_of(1) != MAGIC_PVREC { return E_MAGIC; }
+    let rc = PvReceipt::at(dat(1));
+    if !key_eq(rc.vault.as_ptr(), key(0)) { return V_VAULTMM; }
+    if !key_eq(rc.owner.as_ptr(), key(2)) { return E_OWNERMM; }
+
+    // получатель: токен-аккаунт SPL Token владельца квитанции, mint = dex.quoteMint
+    if !key_eq(owner(3), token_program_id()) { return V_FEETOK; } // Lean: ещё Token-2022
+    if dlen(3) < 165 { return V_FEETOK; }
+    if load_u8(dat(3) + 108) != 1 { return V_FEETOK; }
+    if !key_eq(dat(3) + 32, rc.owner.as_ptr()) { return E_OWNERMM; }
+    if dlen(4) != DEX_SIZE { return E_ACCDATA; }
+    let d = Dex::at(dat(4));
+    if !key_eq(dat(3), d.quote_mint.as_ptr()) { return E_CORE_MINTMM; }
+
+    let cur_slot = slot();
+    let dep_slot = rc.last_deposit_slot;
+    let lockup = v.lockup_slots;
+    if dep_slot > u64::MAX - lockup { return E_OVERFLOW; }
+    if cur_slot < dep_slot + lockup { return V_LOCKUP; }
+    if dlen(5) != PFL_SIZE { return E_ACCDATA; }
+    let pre_im = Portfolio::at(dat(5)).total_im;
+    if !(pre_im == 0 || cur_slot > dep_slot) { return V_LOCKUP; }
+
+    let burn = rc.pending_withdraw_shares;
+    if burn == 0 { return V_NOTREQ; }
+    if cur_slot < rc.withdraw_unlock_slot { return V_TIMER; }
+    let cur_pend = v.total_pending_shares;
+    if cur_pend < burn { return E_OVERFLOW; }
+    v.total_pending_shares = cur_pend - burn;
+
+    // pvDepositMktCount (n - 1)
+    if !key_eq(key(5), v.vault_portfolio.as_ptr()) { return V_PFLMM; }
+    let mut loaded: u64 = 0;
+    if pre_im == 0 {
+        loaded = n - 11;
+    } else {
+        let m = n - 1;
+        if !(m >= 13 && ((m - 11) & 1) == 0) { return E_KEYS; }
+        loaded = (m - 11) >> 1;
+    }
+    if !(pre_im == 0 || loaded <= MAX_LEGS) { return E_IXDATA; }
+    let n_mkts = if pre_im == 0 { n - 11 } else { loaded };
+    if n < 11 + n_mkts { return E_KEYS; }
+    if n > MAX_ACC { return E_IXDATA; } // предел таблицы разбора (отличие 3)
+    let nl = load_fresh_pv_nav(v, 5, 10, 11, n_mkts, cur_slot, 0);
+    if nl != 0 { return nl; }
+    let cap = load_u64(NAV_OUT);
+    // pvCheckDepositSpotAligned (isWithdraw): не перенесена, см. отличие 2
+    if Portfolio::at(dat(5)).total_im != 0 { return V_MATCHER; }
+
+    let cur_sh = rc.shares;
+    let tot_sh = v.total_shares;
+    if !(burn <= cur_sh && cur_sh <= tot_sh && tot_sh - burn >= DEAD_PV_SHARES) { return E_FUNDS; }
+    let mut live: u64 = 0;
+    if cap != 0 {
+        if !mul_div_ok(burn, cap, tot_sh) { return E_OVERFLOW; }
+        live = mul_div(burn, cap, tot_sh);
+    }
+    // pvExitCapLimit
+    let pending = rc.pending_withdraw_shares;
+    if pending == 0 { return V_NOTREQ; }
+    if burn > pending { return V_EXCEEDS; }
+    if cur_slot < rc.withdraw_unlock_slot { return V_TIMER; }
+    let exit_cap = rc.exit_cap_payout;
+    if !mul_div_ok(burn, exit_cap, pending) { return E_OVERFLOW; }
+    let cap_limit = mul_div(burn, exit_cap, pending);
+    let payout = if live <= cap_limit { live } else { cap_limit };
+    // accruePvReceipt
+    let shares = rc.shares;
+    let active = if shares >= pending { shares - pending } else { 0 };
+    let last = rc.last_accrual_slot;
+    let dt = if cur_slot > last { cur_slot - last } else { 0 };
+    rc.cum_share_slots = sat_add(rc.cum_share_slots, sat_mul(active, dt));
+    rc.last_accrual_slot = cur_slot;
+
+    // сначала эффекты: сжечь доли, закрыть пустую квитанцию, потом CPI
+    v.total_shares = tot_sh - burn;
+    let rem = cur_sh - burn;
+    if rem == 0 {
+        // pvApplyWithdrawReceipt: обнулить, "DEAD", рента владельцу
+        let rec_lam = lam(1);
+        let own_lam = lam(2);
+        zero_words(dat(1), PVREC_SIZE);
+        rc.magic = MAGIC_CLOSED;
+        if own_lam > u64::MAX - rec_lam { return E_OVERFLOW; }
+        set_lam(2, own_lam + rec_lam);
+        set_lam(1, 0);
+    } else {
+        let old_min = rc.min_shares;
+        rc.shares = rem;
+        rc.min_shares = if old_min <= rem { old_min } else { rem };
+        // pvCommitExitQueue
+        let p = rc.pending_withdraw_shares;
+        if p > 0 {
+            if burn >= p {
+                rc.pending_withdraw_shares = 0;
+                rc.withdraw_request_slot = 0;
+                rc.withdraw_unlock_slot = 0;
+                rc.exit_cap_payout = 0;
+            } else {
+                let ec = rc.exit_cap_payout;
+                if !mul_div_ok(burn, ec, p) { return E_OVERFLOW; }
+                let used = mul_div(burn, ec, p);
+                rc.pending_withdraw_shares = p - burn;
+                rc.exit_cap_payout = ec - used;
+            }
+        }
+    }
+
+    if payout > 0 {
+        let r = cpi_withdraw_collateral(payout, 11, n_mkts);
+        if r != 0 { return r; }
+    }
+
+    // pvRequireExitGate (портфель после CPI)
+    let f = Portfolio::at(dat(5));
+    let post_im = f.total_im;
+    if f.capital > u64::MAX - f.total_locked_mm { return E_OVERFLOW; }
+    let post_eq = f.capital + f.total_locked_mm;
+    if !(payout == 0 || post_im == 0 || post_im <= post_eq / 5) { return V_IMCAP; }
+    0
+}
+
+#[entrypoint]
+fn entrypoint(input: u64) -> u64 {
+    let n = load_accounts(input);
+    if ix_len() < 1 { return E_IXDATA; }
+    let op = ixd8(0);
+    if op == 5 { return request_withdraw_vault(n); }
+    if op == 6 { return cancel_withdraw_vault(n); }
+    if op == 9 { return settle_matured_withdraw_vault(n); }
+    E_INSTR
+}

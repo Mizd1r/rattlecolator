@@ -1,0 +1,23 @@
+Rattlecolator
+Copyright 2026 Rattlecolator contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes or is derived from the following works, each licensed under the Apache License, Version 2.0:
+
+- percolator-lean, Copyright Anatoly Yakovenko (toly)
+  https://github.com/aeyakovenko/percolator-lean
+  programs/core, programs/ins and programs/vault are ports of its Core, InsuranceModule and PercolatorVault
+  (same operation numbers, account layouts, error codes and check order).
+
+- percolator-rattle and svm-runner, Copyright Anatoly Yakovenko (toly)
+  https://github.com/aeyakovenko/percolator-rattle
+  tests/fixtures/fixtures*.json are toly's fixtures; tests/toly-runner is his Percolator test runner with a
+  core-only mode added; tests/difftest/model builds on his perc.Ins / perc.Vault models.
+
+- rattlec, Copyright RattleSolana
+  https://github.com/RattleSolana/rattlec
+  vendor/rattlec-109dccc/lib is copied unchanged from commit 109dccc01e11351735b1d96b33fba8f4c6960118.
+
+- Rattle, Copyright Anthropic
+  https://github.com/anthropics/rattle

@@ -1,0 +1,6 @@
+#![dialect(Rust)]
+//! coreNop из фикстур toly: Core, который принимает любой CPI и ничего не меняет.
+#[entrypoint]
+fn entrypoint(input: u64) -> u64 {
+    0
+}

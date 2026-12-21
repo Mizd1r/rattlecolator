@@ -1,0 +1,43 @@
+-- coreEcho: модель Core-заглушки дифф-теста (app/tests/difftest/core_echo.rt), той же функцией.
+-- Принимает любой CPI; если аккаунт 1 принадлежит вызываемой программе и в нём >= 548 байт,
+-- пишет по смещению 464: 0xEC, длину данных, op, amount, число аккаунтов и 8 записей
+-- (младшие 8 байт ключа, флаги signer | writable << 1). Иначе ничего не меняет.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌%◌, suc, zero
+from native.Bool use leb, ltb, eqb
+from native.List use length
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from svm.Bytes use rd
+from svm.Account use Db, Ix, Res, ok, key, isSigner, isWritable, nAccs, ixLen, put
+
+abbrev pub ECHO : ℕ
+ECHO = 464
+
+unfoldable pub b2n : Bool → ℕ
+b2n true = 1
+b2n false = 0
+
+-- записи i .. i + c - 1
+unfoldable pub ents : Ix → ℕ → ℕ → ℕ → Db → Db
+ents cix m i zero db = db
+ents cix m i (suc c) db = ents cix m (i + 1) c (cond (ltb i (nAccs cix))
+  (put 1 (put 8 db m (ECHO + 12 + 9 * i) (key cix i % 18446744073709551616)) m (ECHO + 20 + 9 * i)
+     (b2n (isSigner cix i) + 2 * b2n (isWritable cix i))) db)
+
+unfoldable pub echoW : Ix → Db → Db
+echoW cix db = let m = key cix 1 in let l = ixLen cix in
+  let d1 = put 1 db m ECHO 236 in
+  let d2 = put 1 d1 m (ECHO + 1) (l % 256) in
+  let d3 = cond (leb 1 l) (put 1 d2 m (ECHO + 2) (rd 1 cix.ixd 0)) d2 in
+  let d4 = cond (leb 9 l) (put 8 d3 m (ECHO + 3) (rd 8 cix.ixd 1)) d3 in
+  let d5 = put 1 d4 m (ECHO + 11) (nAccs cix % 256) in
+  ents cix m 0 8 d5
+
+unfoldable pub coreEcho : Ix → Db → Res Db
+coreEcho cix db = let m = key cix 1 in
+  cond (leb 2 (nAccs cix) && eqb (db m).owner cix.prog && leb (ECHO + 84) (length (db m).bytes)) (ok (echoW cix db)) (ok db)
+
+-- страховой модуль toly (perc.Ins.Module.dispatch) с coreEcho в роли Core; op 0 InitPool в модели
+-- toly не портирован (диспетчер берёт его параметром): здесь он отклоняется кодом 0xDEAD, такие
+-- векторы в сверку с моделью не идут (InitPool сверяется с ELF toly).
+unfoldable pub insH : Ix → Db → Res Db
+insH = perc.Ins.Module.dispatch (λ ix db. svm.Account.err 57005) coreEcho

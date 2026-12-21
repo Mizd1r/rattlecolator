@@ -1,0 +1,78 @@
+# 2026-12-21T01:47:09Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 09db014c0c45933e; 
+== op 5 RequestWithdrawVault: проверки по порядку
+OK   op5: 4 аккаунта = InvalidInstructionData
+OK   op5: дубликат = 109
+OK   op5: данные 8 байт = InvalidInstructionData
+OK   op5: vault не writable = InvalidAccountData
+OK   op5: receipt не writable = InvalidAccountData
+OK   op5: owner без подписи = MissingRequiredSignature
+OK   op5: vault чужой программы = IllegalOwner
+OK   op5: vault 296 байт = InvalidAccountData
+OK   op5: магия vault = 100
+OK   op5: percProg != vault.percProg = 503
+OK   op5: receipt.vault чужой = 506
+OK   op5: receipt.owner чужой = 111
+OK   op5: reqShares 0 = 108
+OK   op5: reqShares > shares = 108
+OK   op5: остаток totalShares < 1000 мёртвых долей = 108
+OK   op5: vaultPfl != vault.vaultPortfolio = 504
+OK   op5: магия портфеля = 100
+OK   op5 NAV: нога не обновлена в этом слоте = 122
+OK   op5 NAV: нога банкрот = 107
+OK   op5 NAV: рынок ноги не передан = 122
+OK   op5 NAV: entryK != kLong = 122
+OK   op5 NAV: cachedMm != маржа рынка (2 500 000) = 122
+OK   op5 NAV: строгий режим, нога без postOracle = 122
+OK   op5 NAV: активный рынок, оракул не в этом слоте = 106
+OK   op5 NAV: рынок winddown, lax-режим, свежая нога проходит (2199 CU)
+OK   op5: событие 65 (req, unlock, cap, slot)
+OK   op5: квитанция pending 2500, unlock, cap 2000, requestSlot, накопление cumShareSlots
+OK   op5: vault.totalPendingShares = 2500
+OK   op5: второй запрос при активном = 515
+== op 6 CancelWithdrawVault
+OK   op6: 2 аккаунта = NotEnoughAccountKeys
+OK   op6: дубликат = 109
+OK   op6: owner без подписи = MissingRequiredSignature
+OK   op6: магия квитанции = 100
+OK   op6: totalPendingShares < pending = ArithmeticOverflow
+OK   op5: запрос 2500 (1504 CU)
+OK   op6: отмена (759 CU)
+OK   op6: событие 66 (oldPend 2500, newPend 0, slot, 0)
+OK   op6: квитанция очищена, startSlot = slot, накоплены только активные доли
+OK   op6: vault.totalPendingShares = 0
+== op 9 SettleMaturedWithdrawVault: проверки по порядку и выплата через Core op 7 + SPL
+OK   op5: запрос 2500 (1504 CU)
+OK   op9: 10 аккаунтов = InvalidInstructionData
+OK   op9: дубликат = 109
+OK   op9: owner не writable = InvalidAccountData
+OK   op9: percProg != vault.percProg = 503
+OK   op9: dex != vault.dex = 127
+OK   op9: tokProg Token-2022 = 120 (только SPL Token)
+OK   op9: получатель у Token-2022 = 505 (только SPL Token)
+OK   op9: получатель не инициализирован = 505
+OK   op9: получатель не владелец квитанции = 111
+OK   op9: mint получателя != dex.quoteMint = 112
+OK   op9: lockup (lastDeposit 500 + 10000 > slot) = 501
+OK   op9: до withdrawUnlockSlot = 514
+OK   op9: totalIm != 0 и 11 аккаунтов = NotEnoughAccountKeys (pvDepositMktCount)
+OK   op9: totalIm != 0, 1 рынок + ammCtx + фид = 507 (сверка спота не перенесена)
+OK   op9: выплата, Core op 7 с чужим хранилищем = 113 (ошибка Core)
+OK   op9: 9 хвостовых рынков при выплате = 103
+OK   op9: settle после таймера, выплата через Core op 7 и SPL (7720 CU)
+OK   op9: события sol_log_64 нет (как в Lean)
+OK   op9: получатель получил 2000 токенов
+OK   op9: vault totalShares 47500, totalPending 0
+OK   op9: квитанция shares 7500, minShares 7500, очередь пуста
+OK   op9: портфель capital 38000, Dex vaultBalance и totalCapital -2000
+OK   op9: хранилище -2000
+OK   op9: повторный settle = 512
+== op 9: вся квитанция в очереди, квитанция закрывается, рента владельцу
+OK   op5: запрос всех 10000 долей (1504 CU)
+OK   op9: settle всей квитанции (подписывает только payer) (7939 CU)
+OK   op9: квитанция закрыта (0 лампортов, рантайм удалил)
+OK   op9: рента квитанции ушла владельцу
+OK   op9: выплата 8000 = min(10000*40000/50000, exitCap 8000)
+== прочее
+OK   op 3 (не написана) = 123 invalidInstruction
+OK   пустые данные = InvalidInstructionData
+ИТОГ: прошло 71, упало 0

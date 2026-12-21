@@ -1,0 +1,339 @@
+#![dialect(Rust)]
+//! Core-заглушка, НЕ настоящий Core Percolator.
+//!
+//! Это маленькая программа на rattlec, чтобы страховой модуль (programs/ins) и Vault можно было
+//! гонять в devnet/localnet с настоящими SPL-токенами. Настоящий Core (`percolator-lean`
+//! `Percolator/Core/*`, около 3000 строк Lean: рынки, оракул, Trade, ликвидации, ADL, фандинг)
+//! здесь НЕ портирован. Раскладка аккаунтов Dex / Market / Portfolio совпадает с Lean байт в байт
+//! (programs/common/layout.rt), а операции, которые зовут модули, повторяют Lean
+//! (`Core/VaultOps.lean`, `Core/SimpleOps.lean`): те же аккаунты, проверки, коды ошибок и их порядок.
+//!
+//!   op 0  StubInitMarket (ТОЛЬКО заглушка, в Lean op 0 это InitDex, а рынок создаёт op 2)
+//!         [payer W S, dex W, mkt W, mint, vault W, system, token, insAuth (, bufAuth)]
+//!         data [0, marketId u64, maxFrontBps u16]. dex (136) и mkt (464) заранее созданы клиентом
+//!         с владельцем = эта программа. Хранилище = токен-аккаунт по PDA ["dvlt", dex] (как в Lean),
+//!         владелец токенов он сам; создаётся здесь (System + InitializeAccount3).
+//!   op 5  InitPortfolio      [dex, pfl W, owner S]                                   data [5]
+//!   op 6  DepositCollateral  [dex W, pfl W, owner S, ownerTok W, mint, vault W, tokProg] data [6, amount u64]
+//!   op 7  WithdrawCollateral [dex W, pfl W, owner S, destTok W, mint, vault W, tokProg, (рынки ног...)]
+//!                                                                                    data [7, amount u64]
+//!   op 8  DepositInsurance   [dex W, mkt W, depositor S, srcTok W, mint, vault W, tokProg] data [8, amount u64]
+//!   op 9  WithdrawInsurance  [dex W, mkt W, insAuth S, destTok W, mint, vault W, tokProg]  data [9, amount u64]
+//!   op 24 DepositBuffer      как op 8, в m.buffer                                     data [24, amount u64]
+//!   op 25 WithdrawBuffer     как op 9, подпись bufferAuth                             data [25, amount u64]
+//!
+//! Упрощения заглушки (честно):
+//!   - нет Trade / оракула / ликвидаций, поэтому ноги портфеля здесь никогда не появляются;
+//!     op 7 переносит проверку свежести ног Lean (lastRefreshSlot, bankruptMark, lockedMm), но
+//!     сверку ноги с живым рынком (verifyLegMktFresh) не переносит: активная нога с позицией,
+//!     прошедшая первые проверки, отклоняется кодом 122 (stalePortfolioLeg);
+//!   - рынок и Dex создаёт op 0 заглушки, без InitDex / CreateMarket и их параметров риска;
+//!   - только классический SPL Token: Token-2022 отклоняется кодом 120 (Lean его допускает).
+
+use sol::*;
+
+#[path = "../../vendor/rattlec-109dccc/lib/cpi.rt"]
+mod cpi;
+use cpi::*;
+#[path = "../../vendor/rattlec-109dccc/lib/system.rt"]
+mod system;
+#[path = "../../vendor/rattlec-109dccc/lib/token.rt"]
+mod token;
+#[path = "../common/accounts.rt"]
+mod accounts;
+use accounts::*;
+#[path = "../common/layout.rt"]
+mod layout;
+use layout::*;
+
+const DEX_SIZE: u64 = 136;
+const MKT_SIZE: u64 = 464;
+const PFL_SIZE: u64 = 976;
+const TOKEN_ACC_SIZE: u64 = 165;
+
+fn token_program_id() -> u64 {
+    b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9".as_ptr()
+}
+
+// checkOwnedMagic: владелец = программа, точная длина, магия
+fn check_owned_magic(i: u64, size: u64, magic: u32) -> u64 {
+    if !key_eq(owner(i), prog_key()) { return E_OWNER; }
+    if dlen(i) != size { return E_ACCDATA; }
+    if magic_of(i) != magic { return E_MAGIC; }
+    0
+}
+
+// checkDexVaultAndMint (аккаунты 4 mint, 5 vault, 6 tokProg). Дубликаты уже отсечены разбором.
+fn check_dex_vault_and_mint(d: &Dex) -> u64 {
+    if !key_eq(key(6), token_program_id()) { return E_TOKPROG; } // только SPL Token (Lean: ещё Token-2022)
+    if !key_eq(key(4), d.quote_mint.as_ptr()) { return E_CORE_MINTMM; }
+    if !key_eq(key(5), d.vault_pda.as_ptr()) { return E_CORE_VAULTMM; }
+    if !key_eq(owner(4), key(6)) { return E_TOKPROG; }
+    if !key_eq(owner(5), key(6)) { return E_TOKPROG; }
+    0
+}
+
+// сиды PDA хранилища ["dvlt", dex, bump]; число сидов
+fn vault_seeds(d: &Dex) -> u64 {
+    cpi_seed(0, "dvlt".as_ptr(), 4);
+    cpi_seed(1, key(0), 32);
+    cpi_seed(2, dat(0) + 5, 1); // Dex.vaultBump
+    3
+}
+
+// VaultTransferAccs.unpack + общий префикс vault-операций: n >= 7, 7 без дубликатов, ix >= 9
+fn transfer_prefix(n: u64) -> u64 {
+    if n < 7 { return E_KEYS; }
+    if !no_dups(7) { return E_ALIAS; }
+    if ix_len() < 9 { return E_IXDATA; }
+    0
+}
+
+// ---------------------------------------------------------------- op 0 StubInitMarket (только заглушка)
+fn stub_init_market(n: u64) -> u64 {
+    if n < 8 { return E_KEYS; }
+    if !no_dups(n) { return E_ALIAS; }
+    if ix_len() != 11 { return E_IXDATA; }
+    if !signer(0) { return E_SIG; }
+    if !key_eq(owner(1), prog_key()) || !key_eq(owner(2), prog_key()) { return E_OWNER; }
+    if dlen(1) != DEX_SIZE || dlen(2) != MKT_SIZE { return E_ACCDATA; }
+    if magic_of(1) != 0 || magic_of(2) != 0 { return E_INITED; }
+    if token::require_classic(hdr(6)) != 0 { return E_TOKPROG; }
+    if !key_eq(owner(3), key(6)) { return E_TOKPROG; }
+    // хранилище: PDA ["dvlt", dex], токен-аккаунт, владелец которого он сам
+    cpi_seed(0, "dvlt".as_ptr(), 4);
+    cpi_seed(1, key(1), 32);
+    let ns = signer_for(2, prog_key(), key(4));
+    if ns == 0 { return E_CORE_VAULTMM; }
+    let bump = load_u8(CPI_BUMP);
+    let r = system::create_or_adopt(hdr(0), hdr(4), hdr(5), rent_minimum(TOKEN_ACC_SIZE), TOKEN_ACC_SIZE, key(6), ns);
+    if r != 0 { return r; }
+    // InitializeAccount3 { owner = vault }
+    store_u8(CPI_DATA, 18);
+    memcpy(CPI_DATA + 1, key(4), 32);
+    cpi_meta(0, key(4), true, false);
+    cpi_meta(1, key(3), false, false);
+    cpi_info(0, hdr(4));
+    cpi_info(1, hdr(3));
+    cpi_info(2, hdr(6));
+    let r2 = cpi_call(key(6), 2, 33, 3, 0);
+    if r2 != 0 { return r2; }
+    let d = Dex::at(dat(1));
+    d.magic = MAGIC_DEX;
+    d.version = 2;
+    d.vault_bump = bump;
+    d.decimals = load_u8(dat(3) + 44);
+    memcpy(d.quote_mint.as_ptr(), key(3), 32);
+    memcpy(d.vault_pda.as_ptr(), key(4), 32);
+    let m = Market::at(dat(2));
+    m.magic = MAGIC_MARKET;
+    m.status = STATUS_ACTIVE;
+    m.max_front_bps = load_u16(ix_data() + 9);
+    m.market_id = ixd64(1);
+    memcpy(m.dex.as_ptr(), key(1), 32);
+    memcpy(m.insurance_auth.as_ptr(), key(7), 32);
+    if n >= 9 { memcpy(m.buffer_auth.as_ptr(), key(8), 32); }
+    log("core_stub: market initialised (Core-заглушка, не настоящий Core Percolator)");
+    0
+}
+
+// ---------------------------------------------------------------- op 5 InitPortfolio (handleInitPortfolio)
+fn init_portfolio(n: u64) -> u64 {
+    if n < 3 { return E_KEYS; }
+    if !no_dups(3) { return E_ALIAS; }
+    if !signer(2) { return E_SIG; }
+    let c = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c != 0 { return c; }
+    // checkFreshAccount: writable, владелец программа, точная длина, магия 0
+    if !writable(1) { return E_ACCDATA; }
+    if !key_eq(owner(1), prog_key()) { return E_OWNER; }
+    if dlen(1) != PFL_SIZE { return E_ACCDATA; }
+    if magic_of(1) != 0 { return E_INITED; }
+    zero_words(dat(1), PFL_SIZE);
+    let f = Portfolio::at(dat(1));
+    f.magic = MAGIC_PORTFOLIO;
+    memcpy(f.dex.as_ptr(), key(0), 32);
+    memcpy(f.owner.as_ptr(), key(2), 32);
+    0
+}
+
+// ---------------------------------------------------------------- op 6 DepositCollateral
+fn deposit_collateral(n: u64) -> u64 {
+    let pre = transfer_prefix(n);
+    if pre != 0 { return pre; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, PFL_SIZE, MAGIC_PORTFOLIO);
+    if c1 != 0 { return c1; }
+    let d = Dex::at(dat(0));
+    let f = Portfolio::at(dat(1));
+    if !key_eq(key(0), f.dex.as_ptr()) { return E_CORE_DEXMM; }
+    let cv = check_dex_vault_and_mint(d);
+    if cv != 0 { return cv; }
+    if key_eq(key(3), key(5)) { return E_ALIAS; }
+    let amount = ixd64(1);
+    if amount == 0 { return E_PARAMS; }
+    let r = token::transfer_checked(hdr(3), hdr(4), hdr(5), hdr(2), hdr(6), amount, d.decimals, 0);
+    if r != 0 { return r; }
+    if d.vault_balance > u64::MAX - amount { return E_OVERFLOW; }
+    d.vault_balance = d.vault_balance + amount;
+    if d.total_capital > u64::MAX - amount { return E_OVERFLOW; }
+    d.total_capital = d.total_capital + amount;
+    if f.capital > u64::MAX - amount { return E_OVERFLOW; }
+    f.capital = f.capital + amount;
+    0
+}
+
+// checkAllLegsFreshLoop (requireLocked = true) без verifyLegMktFresh, см. шапку
+fn check_legs(f: &Portfolio, cur_slot: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < MAX_LEGS {
+        let l = &f.legs[i];
+        if l.active != 0 && l.side != SIDE_FLAT {
+            if l.last_refresh_slot != cur_slot { return E_STALE_LEG; }
+            if !(l.bankrupt_mark == 0 && l.locked_mm >= l.cached_mm) { return E_MARGIN; }
+            // Lean дальше сверяет ногу с живым рынком из хвостовых аккаунтов. В заглушке нет
+            // ни рынков с позициями, ни этой сверки: нога с позицией не поддерживается.
+            return E_STALE_LEG;
+        }
+        i += 1;
+    }
+    0
+}
+
+// ---------------------------------------------------------------- op 7 WithdrawCollateral
+fn withdraw_collateral(n: u64) -> u64 {
+    let pre = transfer_prefix(n);
+    if pre != 0 { return pre; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, PFL_SIZE, MAGIC_PORTFOLIO);
+    if c1 != 0 { return c1; }
+    let d = Dex::at(dat(0));
+    let f = Portfolio::at(dat(1));
+    if !key_eq(key(0), f.dex.as_ptr()) { return E_CORE_DEXMM; }
+    if !key_eq(key(2), f.owner.as_ptr()) { return E_OWNERMM; }
+    let cv = check_dex_vault_and_mint(d);
+    if cv != 0 { return cv; }
+    if key_eq(key(3), key(5)) { return E_ALIAS; }
+    let amount = ixd64(1);
+    if amount == 0 { return E_PARAMS; }
+    let cl = check_legs(f, slot());
+    if cl != 0 { return cl; }
+    let free_cap = f.capital;
+    if free_cap < amount { return E_FUNDS; }
+    let rem_free = free_cap - amount;
+    if rem_free > u64::MAX - f.total_locked_mm { return E_OVERFLOW; }
+    let tot_cap = rem_free + f.total_locked_mm;
+    if tot_cap < f.total_im { return E_MARGIN; }
+    f.capital = rem_free;
+    if d.total_capital < amount { return E_OVERFLOW; }
+    d.total_capital = d.total_capital - amount;
+    if d.vault_balance < amount { return E_OVERFLOW; }
+    d.vault_balance = d.vault_balance - amount;
+    let ns = vault_seeds(d);
+    token::transfer_checked(hdr(5), hdr(4), hdr(3), hdr(5), hdr(6), amount, d.decimals, ns)
+}
+
+// ---------------------------------------------------------------- op 8 / op 24 DepositInsurance / DepositBuffer
+fn deposit_bucket(n: u64, buffer: bool) -> u64 {
+    let pre = transfer_prefix(n);
+    if pre != 0 { return pre; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    if !writable(3) { return E_ACCDATA; }
+    if !writable(5) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, MKT_SIZE, MAGIC_MARKET);
+    if c1 != 0 { return c1; }
+    let d = Dex::at(dat(0));
+    let m = Market::at(dat(1));
+    if !key_eq(key(0), m.dex.as_ptr()) { return E_CORE_DEXMM; }
+    let cv = check_dex_vault_and_mint(d);
+    if cv != 0 { return cv; }
+    if key_eq(key(3), key(5)) { return E_ALIAS; }
+    if !(m.status == STATUS_ACTIVE || m.status == STATUS_WINDDOWN) { return E_STATUS; }
+    let amount = ixd64(1);
+    if amount == 0 { return E_PARAMS; }
+    let r = token::transfer_checked(hdr(3), hdr(4), hdr(5), hdr(2), hdr(6), amount, d.decimals, 0);
+    if r != 0 { return r; }
+    if buffer {
+        if m.buffer > u64::MAX - amount { return E_OVERFLOW; }
+        m.buffer = m.buffer + amount;
+        if d.total_buffer > u64::MAX - amount { return E_OVERFLOW; }
+        d.total_buffer = d.total_buffer + amount;
+    } else {
+        if m.insurance > u64::MAX - amount { return E_OVERFLOW; }
+        m.insurance = m.insurance + amount;
+        if d.total_insurance > u64::MAX - amount { return E_OVERFLOW; }
+        d.total_insurance = d.total_insurance + amount;
+    }
+    if d.vault_balance > u64::MAX - amount { return E_OVERFLOW; }
+    d.vault_balance = d.vault_balance + amount;
+    0
+}
+
+// ---------------------------------------------------------------- op 9 / op 25 WithdrawInsurance / WithdrawBuffer
+fn withdraw_bucket(n: u64, buffer: bool) -> u64 {
+    let pre = transfer_prefix(n);
+    if pre != 0 { return pre; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    if !writable(3) { return E_ACCDATA; }
+    if !writable(5) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, MKT_SIZE, MAGIC_MARKET);
+    if c1 != 0 { return c1; }
+    let d = Dex::at(dat(0));
+    let m = Market::at(dat(1));
+    if !key_eq(key(0), m.dex.as_ptr()) { return E_CORE_DEXMM; }
+    let auth = if buffer { m.buffer_auth.as_ptr() } else { m.insurance_auth.as_ptr() };
+    if key_eq(auth, zero_key()) { return E_UNAUTH; }
+    if !key_eq(key(2), auth) { return E_UNAUTH; }
+    let cv = check_dex_vault_and_mint(d);
+    if cv != 0 { return cv; }
+    if key_eq(key(3), key(5)) { return E_ALIAS; }
+    let amount = ixd64(1);
+    if amount == 0 { return E_PARAMS; }
+    if buffer {
+        if amount > m.buffer { return E_FUNDS; }
+        m.buffer = m.buffer - amount;
+        if d.total_buffer < amount { return E_OVERFLOW; }
+        d.total_buffer = d.total_buffer - amount;
+    } else {
+        if amount > m.insurance { return E_FUNDS; }
+        m.insurance = m.insurance - amount;
+        if d.total_insurance < amount { return E_OVERFLOW; }
+        d.total_insurance = d.total_insurance - amount;
+    }
+    if d.vault_balance < amount { return E_OVERFLOW; }
+    d.vault_balance = d.vault_balance - amount;
+    let ns = vault_seeds(d);
+    token::transfer_checked(hdr(5), hdr(4), hdr(3), hdr(5), hdr(6), amount, d.decimals, ns)
+}
+
+#[entrypoint]
+fn entrypoint(input: u64) -> u64 {
+    let n = load_accounts(input);
+    if ix_len() < 1 { return E_IXDATA; }
+    let op = ixd8(0);
+    if op == 0 { return stub_init_market(n); }
+    if op == 5 { return init_portfolio(n); }
+    if op == 6 { return deposit_collateral(n); }
+    if op == 7 { return withdraw_collateral(n); }
+    if op == 8 { return deposit_bucket(n, false); }
+    if op == 9 { return withdraw_bucket(n, false); }
+    if op == 24 { return deposit_bucket(n, true); }
+    if op == 25 { return withdraw_bucket(n, true); }
+    E_INSTR
+}

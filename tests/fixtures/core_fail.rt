@@ -1,0 +1,6 @@
+#![dialect(Rust)]
+//! coreFail из фикстур toly: Core, который отклоняет любой CPI кодом 1.
+#[entrypoint]
+fn entrypoint(input: u64) -> u64 {
+    1
+}

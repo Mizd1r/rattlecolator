@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * *"   # daily: catches any on-chain upgrade that no longer matches this source
+  workflow_dispatch:
+
+jobs:
+  commit-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No generated-by / co-author trailers in history
+        run: bash scripts/check-commits.sh
+
+  reproducible-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build with rattlec @109dccc
+        run: bash scripts/build.sh
+      - name: Build hashes = deployments/mainnet.json
+        run: |
+          python3 - <<'PY'
+          import json
+          dep = json.load(open("deployments/mainnet.json"))["programs"]
+          exe = dict(l.split()[::-1] for l in open("build/EXECUTABLE_HASHES"))
+          files = dict(l.split()[::-1] for l in open("build/SHA256SUMS"))
+          bad = 0
+          for name, p in dep.items():
+              ok = exe[f"{name}.so"] == p["executableHash"] and files[f"{name}.so"] == p["fileSha256"]
+              print(f"{name}: {'MATCH' if ok else 'MISMATCH'} {exe[name + '.so']}")
+              bad += not ok
+          raise SystemExit(bad)
+          PY
+      - name: On-chain bytes = this build (mainnet)
+        run: |
+          for rpc in https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com; do
+            RPC_URL=$rpc SKIP_BUILD=1 bash scripts/verify-onchain.sh mainnet && exit 0
+            echo "retrying with another RPC"
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programs-so
+          path: |
+            build/core.so
+            build/rc.so
+            build/ins.so
+            build/vault.so
+            build/SHA256SUMS
+            build/EXECUTABLE_HASHES
+
+  tests:
+    runs-on: ubuntu-latest
+    needs: reproducible-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            tests/harness -> ../../target
+            tests/toly-runner -> ../../target
+      - name: Fixtures, checks, rc_e2e, toly's runner (LiteSVM)
+        run: bash scripts/test.sh

@@ -1,0 +1,30 @@
+-- Что сверяется по вектору (как svm-antt tools/difftest Report):
+--   ok:        [0, затем по каждому ключу: лампорты, владелец, длина данных, контрольная сумма данных]
+--   ixErr i e: [1, i, e]        rentErr k: [2, k]
+-- Контрольная сумма: схема Горнера, h := (h * 257 + b + 1) mod (2^61 - 1).
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌%◌
+from native.List use length
+from std.List use List, [], ◌∷◌
+from svm.Account use Db
+from svm.Runtime.Tx use TxR, txOk, ixErr, rentErr
+
+abbrev pub P61 : ℕ
+P61 = 2305843009213693951
+
+unfoldable pub ck : ℕ → List ℕ → ℕ
+ck h [] = h
+ck h (b ∷ bs) = ck ((h * 257 + b + 1) % P61) bs
+
+unfoldable pub accs : Db → List ℕ → List ℕ
+accs db [] = []
+accs db (k ∷ ks) = (db k).lamports ∷ (db k).owner ∷ length (db k).bytes ∷ ck 0 (db k).bytes ∷ accs db ks
+
+unfoldable pub report : List ℕ → TxR → List ℕ
+report ks (txOk db) = 0 ∷ accs db ks
+report ks (ixErr i e) = 1 ∷ i ∷ e ∷ []
+report ks (rentErr k) = 2 ∷ k ∷ []
+
+-- отчёты подряд, каждый с длиной впереди (один `antt nf` на файл векторов)
+unfoldable pub cat : List (List ℕ) → List ℕ
+cat [] = []
+cat (r ∷ rs) = length r ∷ std.List.◌++◌ r (cat rs)

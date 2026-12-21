@@ -1,0 +1,71 @@
+# 2026-12-21T01:47:10Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 09db014c0c45933e; 
+RESULT PASS core boring_deposit_withdraw_roundtrip
+RESULT PASS core boring_simple_long_short_profit_and_loss
+RESULT PASS core boring_scale_in_and_partial_closes
+RESULT PASS core boring_position_flip_long_to_short
+RESULT PASS core boring_exec_price_bid_ask_spread
+RESULT PASS core boring_funding_rate_longs_pay_shorts_and_reverse
+RESULT PASS core boring_exit_orders_permutations
+RESULT PASS core boring_partial_and_full_liquidation_normal
+RESULT PASS core boring_liquidation_takeover_vault_style
+RESULT PASS core boring_cross_margin_btc_eth_offset_and_profit_reuse
+RESULT PASS core boring_withdraw_margin_checks_and_freshness
+RESULT PASS core boring_market_winddown_exit_orders_and_tombstone
+RESULT PASS core 18_mode4_netting_flip_and_adversarial_edge_cases
+       [t21] Issue #107 + PR #10 regression verified: wrapping liqFeeBps rejected (103), zombie partial liq rejected (103), full takeover 0 insDraw & 0 ADL!
+RESULT PASS core 21_issue107_partial_liq_post_fee_solvency
+       [t22] Issue #110 + #109 + selective-liq regression verified: probeBankrupt unblocks 2-bankrupt-leg deadlock while blocking Withdraw!
+RESULT PASS core 22_issue110_self_made_market_overflow_dos_blocked
+       [t23] PR #9 / #100 regression verified: mode=1 dust over-close rejected (103), exact 1-BTC close preserved 999 OI & ADL_ONE!
+RESULT PASS core 23_pr9_mode1_qty_bounded_by_leg_cap
+       [t24] Issue #113 + 8-slot censorship verified: 8-slot censor=0 draw; 10-pair -12% Pure-ADL drain = 0 uUSDC (10/10 zero-draw legs)!
+RESULT PASS core 24_issue113_windowed_ins_draw_and_5slot_censorship
+       [t36] Issue #122 Regression PASSED: unlatched R < P self-handoff forceHaircut blocked (0 atoms leaked), order-independent $110/$110 preserved!
+RESULT PASS core 36_issue122_unlatched_deficit_self_handoff_force_haircut_blocked
+RESULT PASS core 37_issue124_funding_dt_gt_decay_slots_wash_negative_ev
+       [t38] Issue #126 Regression PASSED: mode=1/2 wide-spread IM stripping rejected (Custom(107)), full wide-spread close succeeds!
+RESULT PASS core 38_issue126_mode1_spread_im_strip_blocked
+       [t45] S10 3:1 Non-Exact ADL Wind-Down Termination PASSED: single-leg Op 13 traversed oi=1/raw=3 without deadlock -> ResolveMarket -> ClaimResolved!
+RESULT PASS core 45_s10_winddown_nonexact_adl_terminates
+       [t46] S10 Multi-Dust-Leg cap==0 ClearDeadLeg Sweep PASSED: swept 2 cap==0 dust legs -> single-leg Op 13 final legs -> ResolveMarket -> ClaimResolved!
+RESULT PASS core 46_s10_clear_dead_leg_cap_zero_sweep
+       [t48] Change 2 Buffer-Empty Wind-Down & Counters PASSED: buf==sf, buf<sf, buf==0 all flip STATUS_WINDDOWN in same tx (skip ADL), WithdrawBuffer(all) stays ACTIVE!
+RESULT PASS core 48_change2_buffer_empty_triggers_winddown_and_counters
+       [t49] Change 2 Buffer Senior Front-Repay & Orphan Sweep PASSED: buffer repaid insFronted senior ($44 cumFronted==cumRepaid), bufferAuth post-resolution withdraw, donate-only orphan sweep -> ClaimReward -> Tombstone!
+RESULT PASS core 49_change2_buffer_charge_repays_front_and_orphan_sweep
+       [t50] Change 4 Cross-Market Default Blocked by Keeper Refresh PASSED: no-refresh charged=46000000 (gain=46000000), 1-refresh charged=0 (gain=0)!
+RESULT PASS core 50_change4_cross_market_default_blocked_by_keeper_refresh
+       [t51] Change 4 Keeper Refresh Window (4–5 vs 6–7 Moves) PASSED: charges=[(4, 0), (5, 0), (6, 3348590), (7, 12512720)] (4,5 => blocked + mode=1 takeover; 6,7 => buffer charged)!
+RESULT PASS core 51_change4_keeper_refresh_window_4_5_vs_6_7_moves
+       [t52] Change 3 K_SCALE=10_000 & Orphan Buffer->Insurance Fallback PASSED: 2,000-cycle reduced-side bleed = 2000 micro-USD (< $0.005 vs ~$20 pre-fix!), orphan buffer swept to insurance -> withdrawn -> tombstoned!
+RESULT PASS core 52_change3_k_scale_eliminates_reduced_side_bleed
+       [t53] Issue #20 K=200 Spread Decoupling PASSED: maxMoveBps=4 allows +/-32 bps & rejects +/-33 bps (130); imGap=20 caps at +20 bps & rejects +21 bps (130)!
+RESULT PASS core 53_issue20_k200_spread_decoupling
+       [t55] Issue #24 PASSED: handleResolveMarket zeroes MktOff.insFronted even with totalPosPnl > 0!
+RESULT PASS core 55_issue24_resolve_market_zeroes_ins_fronted_with_nonzero_pos_pnl
+       [t57] Issue #25.2 PASSED: ClearDeadLeg blocks selective bankruptcy (Custom 107) until all sibling legs are refreshed & trailing!
+RESULT PASS core 57_issue25_clear_dead_leg_blocks_selective_bankruptcy
+       [t62] D1/D2/D3 + F-04/F-05 verified: WINDDOWN preserves healthy same-side legs, exact ceil+adlDust margin, 5 legal moves + liquidation with 0 drain!
+RESULT PASS core 62_post_adl_margin_accuracy_and_bleed_bound
+  [t80] Two-bankrupt-legs winddown exit (single-probe & both-probe) PASSED!
+RESULT PASS core 80_two_bankrupt_legs_winddown_exit
+       [t96] Issue #192 cap-0 dust ClearDeadLeg on ACTIVE market at maxOi PASSED!
+RESULT PASS core 96_issue192_cap0_dust_clear_at_max_oi
+       [t97] Issues #236 & #237 ADL 0-cap auto-clear + immediate opposite fill PASSED!
+RESULT PASS core 97_issue236_adl_counterparty_dust_full_close
+RESULT PASS ins boring_insurance_lp_deposit_fee_yield_withdraw
+RESULT PASS ins security_revival_and_dirty_init_regressions
+RESULT PASS ins 17_ins_fronting_lp_nav_sweep_and_freeze_flag
+       [t32] Issue #117 Active-OI Insurance Withdraw Liveness PASSED: JIT sniper blocked (505), honest LP exited burned-admin pinned-OI market with $23.998956 in 1 tx!
+RESULT PASS ins 32_issue117_active_oi_insurance_withdraw_liveness
+       [t59] Issue #35 PASSED: guarded late-depositor cash floor >= 50% verified!
+RESULT PASS ins 59_issue35_late_depositor_guard
+       [t60] Issue #36.1 PASSED: InitPool cryptographically binds cooldownSlots in PDA seeds!
+RESULT PASS ins 60_issue36_init_pool_cooldown_bound
+       [t61] Issue #36.2 PASSED: fresh InsReceipt requires receipt signer while subsequent deposits remain seamless!
+RESULT PASS ins 61_issue36_fresh_receipt_requires_signer
+       [t68] minShares + withdraw timer + dual-mode Buffer pool PASSED on real insurance_module.so!
+RESULT PASS ins 68_ins_min_shares_and_withdraw_timer
+       [t75] Issue #54 #5 (F3) PASSED: market #1 drained + closed, re-created at the same pubkey as #2; old pools reject Deposit with Custom(110) and retire Withdraw/RequestWithdraw at 0 cash
+RESULT PASS ins 75_issue54_f3_reincarnated_market_blocked
+RESULT TOTAL pass=43 fail=0

@@ -1,0 +1,11 @@
+/build/
+/target/
+/.rattlec/
+tests/harness/target/
+tests/toly-runner/target/
+tests/difftest/model/antt-project.json
+results/logs/*.tmp
+.env
+*.env
+*keypair*.json
+node_modules/
