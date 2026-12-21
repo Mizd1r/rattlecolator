@@ -17,6 +17,12 @@ jobs:
           fetch-depth: 0
       - name: No generated-by / co-author trailers in history
         run: bash scripts/check-commits.sh
+      - name: Secret scan of the tree and the whole history (gitleaks)
+        run: |
+          curl -sSL -o /tmp/gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz
+          tar -xzf /tmp/gl.tgz -C /tmp gitleaks
+          /tmp/gitleaks git --redact -v .
+          /tmp/gitleaks dir --redact -v .
 
   reproducible-build:
     runs-on: ubuntu-latest
