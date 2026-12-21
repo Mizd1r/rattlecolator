@@ -154,6 +154,12 @@ API is described at [rattlecolator.xyz/api/openapi.json](https://rattlecolator.x
 - **Rattle** by Anthropic: [anthropics/rattle](https://github.com/anthropics/rattle).
 - **rattlec** by RattleSolana: [RattleSolana/rattlec](https://github.com/RattleSolana/rattlec).
 
+## Contributing
+
+Enable the repository hooks once: `git config core.hooksPath .githooks`. `pre-commit` checks the author and committer,
+`commit-msg` rejects generated-by and co-author trailers; CI runs the same check over the whole history plus a
+gitleaks scan of the tree and the history.
+
 ## License
 
 [Apache License 2.0](LICENSE), the same license as percolator-lean, percolator-rattle, Rattle and rattlec. See
