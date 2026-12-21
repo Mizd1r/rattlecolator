@@ -128,8 +128,8 @@ Logs and details: [results/](results/README.md).
 - **Upgradeable.** The programs are upgradeable by `8BkFSY6eAz5F2RNFn59FWzQU3Bb9qj4eRkd7FUMvGqVG`. Any upgrade
   changes the on-chain hash, and `scripts/verify-onchain.sh` (and CI) will report it.
 - **Scope of the evidence.** Behaviour is checked by toly’s fixtures, his test runner and the diff-test against his
-  model and ELF. The Rattle prover was not run on these programs, rattlec’s output is not formally verified, and the
-  code has not had an external audit. Details and reporting: [SECURITY.md](SECURITY.md).
+  model and ELF. The Rattle prover was not run on these programs and rattlec’s output is not formally verified.
+  Details and reporting: [SECURITY.md](SECURITY.md).
 
 ## Repository layout
 
