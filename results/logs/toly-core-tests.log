@@ -1,4 +1,4 @@
-# 2026-12-21T01:47:10Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 09db014c0c45933e; 
+# 2026-12-21T02:07:44Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 58417060708530e9; 
 RESULT PASS core boring_deposit_withdraw_roundtrip
 RESULT PASS core boring_simple_long_short_profit_and_loss
 RESULT PASS core boring_scale_in_and_partial_closes

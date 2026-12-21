@@ -1,56 +1,56 @@
-# 2026-12-21T01:47:08Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 09db014c0c45933e; 
-       fx-ins-cancel: 136 байт совпали
-OK   ixCancel/dbCancel: код 0, 636 CU
-       fx-ins-request: 136 байт совпали
-OK   ixRequest/dbRequest: код 0, 1065 CU
-OK   ixRequest/dbRequestBusy: код 514 (0x202) совпал с ожидаемым
-       fx-ins-withdraw-receipt: 136 байт совпали
-       fx-ins-withdraw-pool: 168 байт совпали
-OK   ixWithdraw/dbWithdrawDead: код 0, 1709 CU
-OK   ixWithdrawMin/dbWithdrawDead: код 515 (0x203) совпал с ожидаемым
-       fx-ins-deposit-receipt: 136 байт совпали
-       fx-ins-deposit-pool: 168 байт совпали
-OK   ixDeposit/dbDeposit: код 0, 3790 CU
-       fx-ins-deposit-fresh: 136 байт совпали
-OK   ixDepositFresh/dbDepositFresh: код 0, 3976 CU
-OK   ixDeposit/dbDepositFresh: код 34359738368 (0x800000000) совпал с ожидаемым
-       fx-ins-close: аккаунт удалён рантаймом (0 лампортов), байты до удаления не наблюдаемы; фикстура сравнивает до удаления
-       fx-ins-close-rent: лампорты 1001837440 совпали
-OK   ixClose/dbClose: код 0, 585 CU
-OK   ixClose/dbCancel: код 509 (0x1fd) совпал с ожидаемым
-       fx-pv-cancel-receipt: 152 байт совпали
-       fx-pv-cancel-vault: 304 байт совпали
-OK   ixPvCancel/dbPv: код 0, 759 CU
-OK   ixPvSettle/dbPvEarly: код 514 (0x202) совпал с ожидаемым
-     ixWithdraw/dbWithdrawCore: remap: хранилище 7 = PDA [dvlt, dex 3] Core-заглушки; coreRef и coreLinked заменены Core-заглушкой; bump: канонический bump PDA
-       ключ 7 заменён на PDA CQkmA5vDm2TJRRfM3dGRJ8zURQGmwvzjzAWWeMXr9dSn (bump 255)
-       bump_fix: ins pool PDA: ключ = канонический PDA, bump 254
-       fx-ins-withdraw-paid (fx-linked-dest): 165 байт совпали
-       fx-ins-withdraw-paid-receipt: 136 байт совпали
-       fx-linked-vault: 165 байт совпали
-       fx-linked-market: 464 байт совпали
-       fx-linked-dex: 136 байт совпали
-OK   ixWithdraw/dbWithdrawCore: код 0, 6893 CU
-     ixPvRequest/dbPvIdle+nav: nav: портфель с capital 40000 вместо NAV 40000 из env0
-       fx-pv-request-receipt: 152 байт совпали
-       fx-pv-request-vault: 304 байт совпали
-OK   ixPvRequest/dbPvIdle+nav: код 0, 1504 CU
-OK   ixPvRequest/dbPv: код 515 (0x203) совпал с ожидаемым
-     ixPvSettle/dbPvMatured+nav: nav: портфель с capital 40000 вместо NAV 40000 из env0; bump: канонический bump PDA
-       bump_fix: vault auth PDA: ключ = канонический PDA, bump 253
-       fx-pv-settle-receipt: 152 байт совпали
-       fx-pv-settle-vault: 304 байт совпали
-OK   ixPvSettle/dbPvMatured+nav: код 0, 4539 CU
-     ixPvSettle/dbPvMatured+nav coreFail: nav; fx-pv-settle-cpi: выплата 1800 > 0 идёт через CPI, Core с отказом валит settle кодом 1; bump: канонический bump PDA
-       bump_fix: vault auth PDA: ключ = канонический PDA, bump 253
-OK   ixPvSettle/dbPvMatured+nav coreFail: код 1 (0x1) совпал с ожидаемым
-OK   ixPvSettle/dbPvSettled: код 512 (0x200) совпал с ожидаемым
-     ixPvSettle/dbPvCore: remap: хранилище 28 = PDA [dvlt, dex 24] Core-заглушки; core7 заменён Core-заглушкой op 7; bump: канонический bump PDA
-       ключ 28 заменён на PDA 13a5tcHbJG5kPKYNm9nr2CUKqyvuUHx81a11cE2Zy8Jk (bump 254)
-       bump_fix: vault auth PDA: ключ = канонический PDA, bump 253
-       fx-pv-linked-dest: 165 байт совпали
-       fx-pv-linked-vault: 165 байт совпали
-       fx-pv-linked-portfolio: 976 байт совпали
-       fx-pv-linked-dex: 136 байт совпали
-OK   ixPvSettle/dbPvCore: код 0, 7719 CU
-ИТОГ: совпало 19, не совпало 0, пропущено 0
+# 2026-12-21T02:07:43Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 58417060708530e9; 
+       fx-ins-cancel: 136 bytes match
+OK   ixCancel/dbCancel: code 0, 636 CU
+       fx-ins-request: 136 bytes match
+OK   ixRequest/dbRequest: code 0, 1065 CU
+OK   ixRequest/dbRequestBusy: code 514 (0x202) matches the expected code
+       fx-ins-withdraw-receipt: 136 bytes match
+       fx-ins-withdraw-pool: 168 bytes match
+OK   ixWithdraw/dbWithdrawDead: code 0, 1709 CU
+OK   ixWithdrawMin/dbWithdrawDead: code 515 (0x203) matches the expected code
+       fx-ins-deposit-receipt: 136 bytes match
+       fx-ins-deposit-pool: 168 bytes match
+OK   ixDeposit/dbDeposit: code 0, 3790 CU
+       fx-ins-deposit-fresh: 136 bytes match
+OK   ixDepositFresh/dbDepositFresh: code 0, 3976 CU
+OK   ixDeposit/dbDepositFresh: code 34359738368 (0x800000000) matches the expected code
+       fx-ins-close: account deleted by the runtime (0 lamports), bytes before deletion not observable; the fixture compares before deletion
+       fx-ins-close-rent: lamports 1001837440 match
+OK   ixClose/dbClose: code 0, 585 CU
+OK   ixClose/dbCancel: code 509 (0x1fd) matches the expected code
+       fx-pv-cancel-receipt: 152 bytes match
+       fx-pv-cancel-vault: 304 bytes match
+OK   ixPvCancel/dbPv: code 0, 759 CU
+OK   ixPvSettle/dbPvEarly: code 514 (0x202) matches the expected code
+     ixWithdraw/dbWithdrawCore: remap: vault 7 = Core stub PDA [dvlt, dex 3]; coreRef and coreLinked replaced by the Core stub; bump: canonical PDA bump
+       key 7 replaced with PDA CQkmA5vDm2TJRRfM3dGRJ8zURQGmwvzjzAWWeMXr9dSn (bump 255)
+       bump_fix: ins pool PDA: key = canonical PDA, bump 254
+       fx-ins-withdraw-paid (fx-linked-dest): 165 bytes match
+       fx-ins-withdraw-paid-receipt: 136 bytes match
+       fx-linked-vault: 165 bytes match
+       fx-linked-market: 464 bytes match
+       fx-linked-dex: 136 bytes match
+OK   ixWithdraw/dbWithdrawCore: code 0, 6893 CU
+     ixPvRequest/dbPvIdle+nav: nav: portfolio with capital 40000 instead of NAV 40000 from env0
+       fx-pv-request-receipt: 152 bytes match
+       fx-pv-request-vault: 304 bytes match
+OK   ixPvRequest/dbPvIdle+nav: code 0, 1504 CU
+OK   ixPvRequest/dbPv: code 515 (0x203) matches the expected code
+     ixPvSettle/dbPvMatured+nav: nav: portfolio with capital 40000 instead of NAV 40000 from env0; bump: canonical PDA bump
+       bump_fix: vault auth PDA: key = canonical PDA, bump 253
+       fx-pv-settle-receipt: 152 bytes match
+       fx-pv-settle-vault: 304 bytes match
+OK   ixPvSettle/dbPvMatured+nav: code 0, 4539 CU
+     ixPvSettle/dbPvMatured+nav coreFail: nav; fx-pv-settle-cpi: payout 1800 > 0 goes through the CPI, a failing Core makes settle fail with code 1; bump: canonical PDA bump
+       bump_fix: vault auth PDA: key = canonical PDA, bump 253
+OK   ixPvSettle/dbPvMatured+nav coreFail: code 1 (0x1) matches the expected code
+OK   ixPvSettle/dbPvSettled: code 512 (0x200) matches the expected code
+     ixPvSettle/dbPvCore: remap: vault 28 = Core stub PDA [dvlt, dex 24]; core7 replaced by the Core stub op 7; bump: canonical PDA bump
+       key 28 replaced with PDA 13a5tcHbJG5kPKYNm9nr2CUKqyvuUHx81a11cE2Zy8Jk (bump 254)
+       bump_fix: vault auth PDA: key = canonical PDA, bump 253
+       fx-pv-linked-dest: 165 bytes match
+       fx-pv-linked-vault: 165 bytes match
+       fx-pv-linked-portfolio: 976 bytes match
+       fx-pv-linked-dex: 136 bytes match
+OK   ixPvSettle/dbPvCore: code 0, 7719 CU
+TOTAL: matched 19, mismatched 0, skipped 0

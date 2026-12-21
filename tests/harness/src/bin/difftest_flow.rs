@@ -1,12 +1,12 @@
-//! Дифф-тест сценариями (этап 1.3, вторая половина): случайные цепочки операций страхового модуля
-//! с НАСТОЯЩЕЙ Core-заглушкой (app/build/core_stub.so) и SPL Token, в двух LiteSVM:
-//!   A  наша rattlec-программа (app/build/ins.so);
-//!   B  сертифицированный ELF toly (research/proto/toly/insFull.so).
-//! Обе получают одни и те же транзакции в одном порядке; после КАЖДОГО шага сравниваются исход,
-//! логи (события sol_log_64_, без строк CU) и полные байты всех аккаунтов мира (пулы, квитанции,
-//! рынок, Dex, хранилище, токен-аккаунты, лампорты пользователей).
-//! Модель toly здесь не участвует: Core в ней параметр, а модели Core-заглушки нет
-//! (одиночные векторы против модели: difftest.rs).
+//! Diff-test by scenarios: random chains of insurance module operations
+//! with the REAL Core stub (build/core_stub.so) and SPL Token, in two LiteSVMs:
+//!   A  our rattlec program (build/ins.so);
+//!   B  toly's certified ELF (insFull.so).
+//! Both get the same transactions in the same order; after EVERY step the outcome,
+//! logs (sol_log_64_ events, without CU lines) and full bytes of every account in the world (pools, receipts,
+//! market, Dex, vault, token accounts, user lamports) are compared.
+//! toly's model does not take part here: Core is a parameter in it, and there is no model of the Core stub
+//! (single vectors against the model: difftest.rs).
 //!
 //! difftest_flow --flows F --steps S --seed X --ins ins.so --elf insFull.so --core core_stub.so
 use litesvm::LiteSVM;
@@ -142,7 +142,7 @@ fn main() {
         let mut p = Pair { a: mk(&ins_so), b: mk(&elf_so) };
         let mut slot = rng.range(1_000_000, 10_000_000);
         p.slot(slot);
-        // мир: рынок Core-заглушки, два пула (страховой и буферный), 3 пользователя
+        // world: Core stub market, two pools (insurance and buffer), 3 users
         let payer = rng.key();
         let (dex, mkt, mint) = (rng.key(), rng.key(), rng.key());
         let cooldown = [0, 0, rng.range(1, 50), rng.range(1, 2000)][rng.below(4) as usize];
@@ -178,7 +178,7 @@ fn main() {
             let bal = [1_000_000, 1_000_000_000, 1_000_000_000_000, u64::MAX / 4][rng.below(4) as usize];
             p.put(*ut, tok(), tok_acc(&mint, u, bal), 2_039_280);
         }
-        // квитанции: (пул, пользователь) заранее созданы клиентом (владелец ins, 136 нулей), как в Lean
+        // receipts: (pool, user) pre-created by the client (owned by ins, 136 zeros), as in Lean
         let mut receipts: BTreeMap<(usize, usize), Address> = BTreeMap::new();
         for k in 0..2 {
             for ui in 0..3 {
@@ -196,8 +196,8 @@ fn main() {
             let choice0 = rng.below(100);
             let (mut k, mut ui) = (rng.below(2) as usize, rng.below(3) as usize);
             if (31..=83).contains(&choice0) && rng.chance(0.85) {
-                // операции над квитанцией: чаще брать уже живую (после депозита), для вывода с очередью
-                // ещё и с запросом
+                // receipt operations: prefer a live one (after a deposit), and for a queued withdrawal
+                // one with a request as well
                 let live: Vec<(usize, usize)> = receipts.iter().filter(|(_, rk)| {
                     let d = p.a.get_account(rk).map(|x| x.data).unwrap_or_default();
                     rd64(&d, 0) & 0xffff_ffff == 0x52534E49 && (!(46..=70).contains(&choice0) || delay == 0 || rd64(&d, 88) > 0 || rng.chance(0.2))
@@ -212,7 +212,7 @@ fn main() {
             let shares = rd64(&rec_data, 8);
             let pending = rd64(&rec_data, 88);
             if (46..=70).contains(&choice0) && rng.chance(0.6) {
-                // дождаться разблокировки очереди и конца cooldown
+                // wait for the queue unlock and the end of the cooldown
                 let unlock = rd64(&rec_data, 96);
                 let ready = rd64(&rec_data, 80).saturating_add(cooldown);
                 let target = unlock.max(ready);
@@ -260,7 +260,7 @@ fn main() {
                 71..=77 => ("cancel", Instruction { program_id: a(INS), accounts: vec![w(rk), rs(u)], data: vec![5] }),
                 78..=83 => ("close", Instruction { program_id: a(INS), accounts: vec![w(rk), ws(u)], data: vec![3] }),
                 84..=91 => {
-                    // пополнение страхового (op 8) или буферного (op 24) фонда напрямую через Core: меняет NAV
+                    // top up the insurance (op 8) or buffer (op 24) fund directly via Core: changes the NAV
                     let op = if rng.chance(0.5) { 8u8 } else { 24 };
                     let mut data = vec![op];
                     data.extend_from_slice(&rng.range(1, 1_000_000_000).to_le_bytes());
@@ -278,27 +278,27 @@ fn main() {
             total += 1;
             *outcomes.entry((label.to_string(), ra.status.clone())).or_default() += 1;
             let mut diffs = vec![];
-            if ra.status != rb.status { diffs.push(format!("исход A={} B={}", ra.status, rb.status)); }
-            if ra.logs != rb.logs { diffs.push(format!("логи A={:?} B={:?}", ra.logs, rb.logs)); }
+            if ra.status != rb.status { diffs.push(format!("outcome A={} B={}", ra.status, rb.status)); }
+            if ra.logs != rb.logs { diffs.push(format!("logs A={:?} B={:?}", ra.logs, rb.logs)); }
             for key in &world {
                 let (xa, xb) = (p.a.get_account(key), p.b.get_account(key));
-                if xa != xb { diffs.push(format!("аккаунт {key}: A={:?} B={:?}", xa.map(|x| (x.lamports, x.data.len())), xb.map(|x| (x.lamports, x.data.len())))); }
+                if xa != xb { diffs.push(format!("account {key}: A={:?} B={:?}", xa.map(|x| (x.lamports, x.data.len())), xb.map(|x| (x.lamports, x.data.len())))); }
             }
             if diffs.is_empty() {
                 same += 1;
             } else if ra.status == "Custom(120)" {
-                known += 1; // Token-2022 в сценариях не используется; оставлено на всякий случай
+                known += 1; // Token-2022 is not used in the scenarios; kept just in case
             } else {
                 bad += 1;
                 bad_lines.push(format!("DIFF flow {f} step {s} {label} (pool kind {k}, user {ui}): {}", diffs.join("; ")));
-                break; // миры разошлись: дальше сравнивать этот сценарий бессмысленно
+                break; // the worlds diverged: comparing the rest of this scenario is pointless
             }
         }
     }
-    println!("\n# исходы у A (покрытие): шаг, исход, число");
+    println!("\n# outcomes at A (coverage): step, outcome, count");
     for ((l, s), n) in &outcomes { println!("  {l:11} {s:40} {n}"); }
-    println!("\n# расхождения: {}", bad_lines.len());
+    println!("\n# mismatches: {}", bad_lines.len());
     for b in &bad_lines { println!("{b}"); }
-    println!("\nИТОГ: {flows} сценариев, {total} шагов, совпало {same}, известных {known}, расхождений {bad}");
+    println!("\nTOTAL: {flows} scenarios, {total} steps, matched {same}, known {known}, mismatches {bad}");
     if bad > 0 { std::process::exit(1); }
 }

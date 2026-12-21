@@ -1,7 +1,7 @@
--- coreEcho: модель Core-заглушки дифф-теста (app/tests/difftest/core_echo.rt), той же функцией.
--- Принимает любой CPI; если аккаунт 1 принадлежит вызываемой программе и в нём >= 548 байт,
--- пишет по смещению 464: 0xEC, длину данных, op, amount, число аккаунтов и 8 записей
--- (младшие 8 байт ключа, флаги signer | writable << 1). Иначе ничего не меняет.
+-- coreEcho: model of the diff-test Core stub (tests/difftest/core_echo.rt), the same function.
+-- Accepts any CPI; if account 1 is owned by the called program and holds >= 548 bytes,
+-- writes at offset 464: 0xEC, data length, op, amount, number of accounts and 8 entries
+-- (low 8 bytes of the key, flags signer | writable << 1). Otherwise changes nothing.
 from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌%◌, suc, zero
 from native.Bool use leb, ltb, eqb
 from native.List use length
@@ -16,7 +16,7 @@ unfoldable pub b2n : Bool → ℕ
 b2n true = 1
 b2n false = 0
 
--- записи i .. i + c - 1
+-- entries i .. i + c - 1
 unfoldable pub ents : Ix → ℕ → ℕ → ℕ → Db → Db
 ents cix m i zero db = db
 ents cix m i (suc c) db = ents cix m (i + 1) c (cond (ltb i (nAccs cix))
@@ -36,8 +36,8 @@ unfoldable pub coreEcho : Ix → Db → Res Db
 coreEcho cix db = let m = key cix 1 in
   cond (leb 2 (nAccs cix) && eqb (db m).owner cix.prog && leb (ECHO + 84) (length (db m).bytes)) (ok (echoW cix db)) (ok db)
 
--- страховой модуль toly (perc.Ins.Module.dispatch) с coreEcho в роли Core; op 0 InitPool в модели
--- toly не портирован (диспетчер берёт его параметром): здесь он отклоняется кодом 0xDEAD, такие
--- векторы в сверку с моделью не идут (InitPool сверяется с ELF toly).
+-- toly's insurance module (perc.Ins.Module.dispatch) with coreEcho as Core; op 0 InitPool is not
+-- ported in toly's model (the dispatcher takes it as a parameter): here it is rejected with 0xDEAD, such
+-- vectors are not compared with the model (InitPool is compared with toly's ELF).
 unfoldable pub insH : Ix → Db → Res Db
 insH = perc.Ins.Module.dispatch (λ ix db. svm.Account.err 57005) coreEcho

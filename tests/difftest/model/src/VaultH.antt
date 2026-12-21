@@ -1,13 +1,13 @@
--- PercolatorVault toly (perc.Vault.Module: ops 5 RequestWithdrawVault, 6 CancelWithdrawVault,
--- 9 SettleMaturedWithdrawVault) как обработчик для дифф-теста, Core = dt.Echo.coreEcho.
+-- toly's PercolatorVault (perc.Vault.Module: ops 5 RequestWithdrawVault, 6 CancelWithdrawVault,
+-- 9 SettleMaturedWithdrawVault) as a handler for the diff-test, Core = dt.Echo.coreEcho.
 --
--- В модели toly оценка NAV портфеля (`loadFreshPvNav`, `pvDepositMktCount`,
--- `pvCheckDepositSpotAligned`) НЕ портирована, это параметр `VaultEnv`. Здесь он задан НАШЕЙ
--- транскрипцией vault.rt для ПЛОСКОГО портфеля (все ноги нулевые, как всегда у Core-заглушки):
--- проверки ключа / владельца / размера / магии портфеля, предел 32 аккаунтов (отличие 3 vault.rt),
--- NAV = capital + totalLockedMm, а при totalIm != 0 отказ 507 (отличие 2 vault.rt). Поэтому эта
--- часть сверкой с моделью toly НЕ покрыта: сверяется всё, что toly смоделировал (порядок проверок,
--- коды, записи, CPI в Core op 7, exit gate), с окружением, общим для обеих сторон.
+-- In toly's model the portfolio NAV valuation (`loadFreshPvNav`, `pvDepositMktCount`,
+-- `pvCheckDepositSpotAligned`) is NOT ported, it is the `VaultEnv` parameter. Here it is set by OUR
+-- transcription of vault.rt for a FLAT portfolio (all legs zero, as always with the Core stub):
+-- portfolio key / owner / size / magic checks, the 32-account limit (difference 3 of vault.rt),
+-- NAV = capital + totalLockedMm, and with totalIm != 0 rejection 507 (difference 2 of vault.rt). So this
+-- part is NOT covered by the comparison with toly's model: everything toly modelled is compared (check order,
+-- codes, writes, CPI into Core op 7, exit gate), with an environment shared by both sides.
 from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌/◌, ◌%◌
 from native.Bool use leb, ltb, eqb
 from native.List use length
@@ -29,7 +29,7 @@ abbrev pub E_PFLMM : ℕ
 E_PFLMM = 504
 abbrev pub E_MATCHER : ℕ
 E_MATCHER = 507
--- маркер «портфель не плоский»: векторы такого не порождают
+-- marker "portfolio not flat": the vectors never produce it
 abbrev pub E_NOT_FLAT : ℕ
 E_NOT_FLAT = 0xDEAD01
 abbrev pub U64 : ℕ
@@ -44,7 +44,7 @@ unfoldable pub allZ : List ℕ → Bool
 allZ [] = true
 allZ (b ∷ bs) = eqb b 0 && allZ bs
 
--- load_fresh_pv_nav vault.rt для плоского портфеля (индекс портфеля pf, программы Core pp)
+-- load_fresh_pv_nav of vault.rt for a flat portfolio (portfolio index pf, Core program pp)
 unfoldable pub flatNav : Ix → Db → ℕ → ℕ → Res ℕ
 flatNav ix db pf pp = let v = key ix 0 in let f = key ix pf in
   let cap = fld 8 db f 88 + fld 8 db f 16 in

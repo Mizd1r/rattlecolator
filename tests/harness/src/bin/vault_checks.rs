@@ -1,18 +1,18 @@
-//! Построчные проверки PercolatorVault (programs/vault: ops 5, 6, 9 и loadFreshPvNav) в LiteSVM
-//! (Agave) с проверкой подписей, настоящей программой SPL Token и Core-заглушкой (op 7).
+//! Line-by-line checks of PercolatorVault (programs/vault: ops 5, 6, 9 and loadFreshPvNav) in LiteSVM
+//! (Agave) with signature verification, the real SPL Token program and the Core stub (op 7).
 //!
 //! vault_checks <vault.so> <core_stub.so>
 //!
-//! Состояние vault, квитанций и портфеля кладётся напрямую (set_account): операций 0 InitVault и
-//! 2 DepositVault в программе нет (вне этапа 1.2). Рынок и хранилище Dex создаёт op 0 заглушки.
-//! Что проверяется:
-//!   - каждая проверка op 5 / op 6 / op 9 по порядку Lean: свой код на своём месте;
-//!   - события 65 и 66 с аргументами Lean, отсутствие события у op 9;
-//!   - loadFreshPvNav: ноги (свежесть 122, банкрот 107, рынок не передан 122, entryK 122,
-//!     оракул 106 в строгом режиме op 5, lax режим op 9, cachedMm сверяется с маржой рынка);
-//!   - полный цикл: Request, Settle до таймера 514, Cancel, Request, Settle после таймера с выплатой
-//!     через Core op 7 (подпись PDA vault) и SPL TransferChecked; закрытие пустой квитанции;
-//!   - отличия: Token-2022 (120 / 505), totalIm != 0 в op 9 = 507.
+//! Vault, receipt and portfolio state is written directly (set_account): operations 0 InitVault and
+//! 2 DepositVault are not in the program. The market and the Dex vault are created by the stub's op 0.
+//! What is checked:
+//!   - every check of op 5 / op 6 / op 9 in Lean's order: its own code at its own place;
+//!   - events 65 and 66 with Lean's arguments, no event for op 9;
+//!   - loadFreshPvNav: legs (freshness 122, bankrupt 107, market not passed 122, entryK 122,
+//!     oracle 106 in op 5's strict mode, lax mode in op 9, cachedMm checked against the market margin);
+//!   - full cycle: Request, Settle before the timer 514, Cancel, Request, Settle after the timer with payout
+//!     via Core op 7 (signed by the vault PDA) and SPL TransferChecked; closing an empty receipt;
+//!   - differences: Token-2022 (120 / 505), totalIm != 0 in op 9 = 507.
 use litesvm::LiteSVM;
 use solana_account::Account;
 use solana_address::Address;
@@ -70,14 +70,14 @@ impl Report {
 enum Res { Ok(Vec<String>, u64), Err(u64, Vec<String>) }
 fn expect_err(rep: &mut Report, name: &str, res: Res, want: u64) {
     match res {
-        Res::Ok(..) => rep.check(name, false, format!("ожидали код {want:#x}, а tx прошла")),
-        Res::Err(c, l) => rep.check(name, c == want, format!("код {c:#x}, ожидали {want:#x}; логи {l:?}")),
+        Res::Ok(..) => rep.check(name, false, format!("expected code {want:#x}, but the tx succeeded")),
+        Res::Err(c, l) => rep.check(name, c == want, format!("code {c:#x}, expected {want:#x}; logs {l:?}")),
     }
 }
 fn expect_ok(rep: &mut Report, name: &str, res: Res) -> Vec<String> {
     match res {
         Res::Ok(l, cu) => { rep.check(&format!("{name} ({cu} CU)"), true, String::new()); l }
-        Res::Err(c, l) => { rep.check(name, false, format!("код {c:#x}; логи {l:?}")); vec![] }
+        Res::Err(c, l) => { rep.check(name, false, format!("code {c:#x}; logs {l:?}")); vec![] }
     }
 }
 fn log64(a: u64, b: u64, c: u64, d: u64, e: u64) -> String { format!("Program log: {a:#x}, {b:#x}, {c:#x}, {d:#x}, {e:#x}") }
@@ -101,12 +101,12 @@ fn tok_acc(mint: &Address, owner: &Address, amount: u64) -> Vec<u8> {
     d
 }
 
-/// Мир одного vault: рынок заглушки, хранилище с токенами, портфель vault, vault, квитанция владельца.
+/// One vault's world: stub market, vault with tokens, vault portfolio, vault, owner's receipt.
 struct W {
     svm: LiteSVM,
     payer: Keypair,
-    vp: Address,   // программа vault
-    core: Address, // Core-заглушка
+    vp: Address,   // vault program
+    core: Address, // Core stub
     dex: Address,
     mkt: Address,
     mint: Address,
@@ -145,7 +145,7 @@ impl W {
         data.extend_from_slice(&5000u16.to_le_bytes());
         let ix = Instruction { program_id: core, accounts: vec![ws(pk), w(dex), w(mkt), r(mint), w(dvault), r(sys()), r(tok()), r(Keypair::new().pubkey())], data };
         if let Res::Err(c, l) = x.send(vec![ix], &[]) { panic!("StubInitMarket {c:#x} {l:?}"); }
-        // хранилище: 1 000 000 токенов, в Dex они капитал портфеля vault
+        // vault: 1 000 000 tokens, in the Dex they are the vault portfolio's capital
         let mut dv = x.svm.get_account(&dvault).unwrap();
         put64(&mut dv.data, 64, 1_000_000);
         x.svm.set_account(dvault, dv).unwrap();
@@ -239,7 +239,7 @@ impl W {
     }
 }
 
-/// Рынок Core с ногой: oi = rawBasis = 1e6, mark 50e6, mmBps 500 => маржа 2 500 000.
+/// Core market with a leg: oi = rawBasis = 1e6, mark 50e6, mmBps 500 => margin 2 500 000.
 fn leg_market(x: &mut W, last_oracle: u64, status: u8) -> Address {
     let m = Keypair::new().pubkey();
     let mut d = vec![0u8; 464];
@@ -253,7 +253,7 @@ fn leg_market(x: &mut W, last_oracle: u64, status: u8) -> Address {
     put64(&mut d, 208, 1_000_000); // oiLong
     put64(&mut d, 224, 1_000_000); // rawBasisLong
     put64(&mut d, 256, 42); // kLong
-    put64(&mut d, 264, 99); // kShort (не та сторона)
+    put64(&mut d, 264, 99); // kShort (the other side)
     let core = x.core;
     x.put(m, core, d);
     m
@@ -282,80 +282,80 @@ fn main() {
     let core_so = std::fs::read(&args[2]).unwrap();
     let mut rep = Report { ok: 0, bad: 0 };
 
-    println!("== op 5 RequestWithdrawVault: проверки по порядку");
+    println!("== op 5 RequestWithdrawVault: checks in order");
     {
         let mut x = W::new(&vault_so, &core_so);
         let o = x.owner.insecure_clone();
         let mut ix = x.request_ix(2500); ix.accounts.truncate(4);
-        expect_err(&mut rep, "op5: 4 аккаунта = InvalidInstructionData", x.send(vec![ix], &[&o]), E_IXDATA);
+        expect_err(&mut rep, "op5: 4 accounts = InvalidInstructionData", x.send(vec![ix], &[&o]), E_IXDATA);
         let mut ix = x.request_ix(2500); ix.accounts[3] = r(x.vault);
-        expect_err(&mut rep, "op5: дубликат = 109", x.send(vec![ix], &[&o]), 109);
+        expect_err(&mut rep, "op5: duplicate = 109", x.send(vec![ix], &[&o]), 109);
         let mut ix = x.request_ix(2500); ix.data.truncate(8);
-        expect_err(&mut rep, "op5: данные 8 байт = InvalidInstructionData", x.send(vec![ix], &[&o]), E_IXDATA);
+        expect_err(&mut rep, "op5: 8 bytes of data = InvalidInstructionData", x.send(vec![ix], &[&o]), E_IXDATA);
         let mut ix = x.request_ix(2500); ix.accounts[0] = r(x.vault);
-        expect_err(&mut rep, "op5: vault не writable = InvalidAccountData", x.send(vec![ix], &[&o]), E_ACCDATA);
+        expect_err(&mut rep, "op5: vault not writable = InvalidAccountData", x.send(vec![ix], &[&o]), E_ACCDATA);
         let mut ix = x.request_ix(2500); ix.accounts[1] = r(x.rec);
-        expect_err(&mut rep, "op5: receipt не writable = InvalidAccountData", x.send(vec![ix], &[&o]), E_ACCDATA);
+        expect_err(&mut rep, "op5: receipt not writable = InvalidAccountData", x.send(vec![ix], &[&o]), E_ACCDATA);
         let mut ix = x.request_ix(2500); ix.accounts[2] = r(o.pubkey());
-        expect_err(&mut rep, "op5: owner без подписи = MissingRequiredSignature", x.send(vec![ix], &[]), E_SIG);
+        expect_err(&mut rep, "op5: owner not signing = MissingRequiredSignature", x.send(vec![ix], &[]), E_SIG);
         let (v, vp, core) = (x.vault, x.vp, x.core);
         let vd = x.data(&v);
         x.put(v, core, vd.clone());
-        expect_err(&mut rep, "op5: vault чужой программы = IllegalOwner", x.send(vec![x.request_ix(2500)], &[&o]), E_OWNER);
+        expect_err(&mut rep, "op5: vault of another program = IllegalOwner", x.send(vec![x.request_ix(2500)], &[&o]), E_OWNER);
         x.put(v, vp, vd[..296].to_vec());
-        expect_err(&mut rep, "op5: vault 296 байт = InvalidAccountData", x.send(vec![x.request_ix(2500)], &[&o]), E_ACCDATA);
+        expect_err(&mut rep, "op5: vault 296 bytes = InvalidAccountData", x.send(vec![x.request_ix(2500)], &[&o]), E_ACCDATA);
         let mut bad = vd.clone(); bad[0] = 0; x.put(v, vp, bad);
-        expect_err(&mut rep, "op5: магия vault = 100", x.send(vec![x.request_ix(2500)], &[&o]), 100);
+        expect_err(&mut rep, "op5: vault magic = 100", x.send(vec![x.request_ix(2500)], &[&o]), 100);
         x.put(v, vp, vd.clone());
         let mut ix = x.request_ix(2500); ix.accounts[4] = r(tok());
         expect_err(&mut rep, "op5: percProg != vault.percProg = 503", x.send(vec![ix], &[&o]), 503);
         let rd = x.data(&x.rec);
         let mut bad = rd.clone(); bad[8] ^= 1; x.set_data(x.rec, bad);
-        expect_err(&mut rep, "op5: receipt.vault чужой = 506", x.send(vec![x.request_ix(2500)], &[&o]), 506);
+        expect_err(&mut rep, "op5: receipt.vault foreign = 506", x.send(vec![x.request_ix(2500)], &[&o]), 506);
         let mut bad = rd.clone(); bad[40] ^= 1; x.set_data(x.rec, bad);
-        expect_err(&mut rep, "op5: receipt.owner чужой = 111", x.send(vec![x.request_ix(2500)], &[&o]), 111);
+        expect_err(&mut rep, "op5: receipt.owner foreign = 111", x.send(vec![x.request_ix(2500)], &[&o]), 111);
         x.set_data(x.rec, rd.clone());
         expect_err(&mut rep, "op5: reqShares 0 = 108", x.send(vec![x.request_ix(0)], &[&o]), 108);
         expect_err(&mut rep, "op5: reqShares > shares = 108", x.send(vec![x.request_ix(10_001)], &[&o]), 108);
         x.edit(v, |d| put64(d, 152, 10_500));
-        expect_err(&mut rep, "op5: остаток totalShares < 1000 мёртвых долей = 108", x.send(vec![x.request_ix(10_000)], &[&o]), 108);
+        expect_err(&mut rep, "op5: remaining totalShares < 1000 dead shares = 108", x.send(vec![x.request_ix(10_000)], &[&o]), 108);
         x.set_data(v, vd.clone());
         let mut ix = x.request_ix(2500); ix.accounts[3] = r(x.mkt);
         expect_err(&mut rep, "op5: vaultPfl != vault.vaultPortfolio = 504", x.send(vec![ix], &[&o]), 504);
         let pd = x.data(&x.pfl);
         let mut bad = pd.clone(); bad[0] = 0; x.set_data(x.pfl, bad);
-        expect_err(&mut rep, "op5: магия портфеля = 100", x.send(vec![x.request_ix(2500)], &[&o]), 100);
+        expect_err(&mut rep, "op5: portfolio magic = 100", x.send(vec![x.request_ix(2500)], &[&o]), 100);
         x.set_data(x.pfl, pd.clone());
 
         // loadFreshPvNav (liveMarkMode 2)
         let m = leg_market(&mut x, SLOT0, 0);
         set_leg(&mut x, &m, SLOT0 - 1, 0, 42, 1, 2_500_000);
-        expect_err(&mut rep, "op5 NAV: нога не обновлена в этом слоте = 122", x.send(vec![x.request_ix(2500)], &[&o]), 122);
+        expect_err(&mut rep, "op5 NAV: leg not refreshed in this slot = 122", x.send(vec![x.request_ix(2500)], &[&o]), 122);
         set_leg(&mut x, &m, SLOT0, 1, 42, 1, 2_500_000);
-        expect_err(&mut rep, "op5 NAV: нога банкрот = 107", x.send(vec![x.request_ix(2500)], &[&o]), 107);
+        expect_err(&mut rep, "op5 NAV: bankrupt leg = 107", x.send(vec![x.request_ix(2500)], &[&o]), 107);
         set_leg(&mut x, &m, SLOT0, 0, 42, 1, 2_500_000);
-        expect_err(&mut rep, "op5 NAV: рынок ноги не передан = 122", x.send(vec![x.request_ix(2500)], &[&o]), 122);
+        expect_err(&mut rep, "op5 NAV: leg market not passed = 122", x.send(vec![x.request_ix(2500)], &[&o]), 122);
         let with_m = |x: &W| { let mut ix = x.request_ix(2500); ix.accounts.push(r(m)); ix };
         set_leg(&mut x, &m, SLOT0, 0, 41, 1, 2_500_000);
         expect_err(&mut rep, "op5 NAV: entryK != kLong = 122", x.send(vec![with_m(&x)], &[&o]), 122);
         set_leg(&mut x, &m, SLOT0, 0, 42, 1, 2_499_999);
-        expect_err(&mut rep, "op5 NAV: cachedMm != маржа рынка (2 500 000) = 122", x.send(vec![with_m(&x)], &[&o]), 122);
+        expect_err(&mut rep, "op5 NAV: cachedMm != market margin (2 500 000) = 122", x.send(vec![with_m(&x)], &[&o]), 122);
         set_leg(&mut x, &m, SLOT0, 0, 42, 0, 2_500_000);
-        expect_err(&mut rep, "op5 NAV: строгий режим, нога без postOracle = 122", x.send(vec![with_m(&x)], &[&o]), 122);
+        expect_err(&mut rep, "op5 NAV: strict mode, leg without postOracle = 122", x.send(vec![with_m(&x)], &[&o]), 122);
         set_leg(&mut x, &m, SLOT0, 0, 42, 1, 2_500_000);
         x.edit(m, |d| put64(d, 88, SLOT0 - 1));
-        expect_err(&mut rep, "op5 NAV: активный рынок, оракул не в этом слоте = 106", x.send(vec![with_m(&x)], &[&o]), 106);
-        x.edit(m, |d| d[4] = 1); // winddown: строгость только для активного рынка
+        expect_err(&mut rep, "op5 NAV: active market, oracle not in this slot = 106", x.send(vec![with_m(&x)], &[&o]), 106);
+        x.edit(m, |d| d[4] = 1); // winddown: strict mode applies to the active market only
         set_leg(&mut x, &m, SLOT0, 0, 42, 0, 2_500_000);
-        let l = expect_ok(&mut rep, "op5 NAV: рынок winddown, lax-режим, свежая нога проходит", x.send(vec![with_m(&x)], &[&o]));
+        let l = expect_ok(&mut rep, "op5 NAV: winddown market, lax mode, a fresh leg passes", x.send(vec![with_m(&x)], &[&o]));
         let cap = 2500 * 40_000 / 50_000;
-        rep.check("op5: событие 65 (req, unlock, cap, slot)", has(&l, &log64(65, 2500, SLOT0 + DELAY, cap, SLOT0)), format!("{l:?}"));
+        rep.check("op5: event 65 (req, unlock, cap, slot)", has(&l, &log64(65, 2500, SLOT0 + DELAY, cap, SLOT0)), format!("{l:?}"));
         let rd2 = x.data(&x.rec);
-        rep.check("op5: квитанция pending 2500, unlock, cap 2000, requestSlot, накопление cumShareSlots",
+        rep.check("op5: receipt pending 2500, unlock, cap 2000, requestSlot, cumShareSlots accrued",
             rd64(&rd2, 88) == 2500 && rd64(&rd2, 96) == SLOT0 + DELAY && rd64(&rd2, 120) == cap && rd64(&rd2, 112) == SLOT0
             && rd64(&rd2, 136) == 10_000 * (SLOT0 - 500) && rd64(&rd2, 144) == SLOT0, format!("{:?}", &rd2[72..152]));
         rep.check("op5: vault.totalPendingShares = 2500", rd64(&x.data(&x.vault), 296) == 2500, String::new());
-        expect_err(&mut rep, "op5: второй запрос при активном = 515", x.send(vec![with_m(&x)], &[&o]), 515);
+        expect_err(&mut rep, "op5: second request while one is active = 515", x.send(vec![with_m(&x)], &[&o]), 515);
     }
 
     println!("== op 6 CancelWithdrawVault");
@@ -363,116 +363,116 @@ fn main() {
         let mut x = W::new(&vault_so, &core_so);
         let o = x.owner.insecure_clone();
         let mut ix = x.cancel_ix(); ix.accounts.truncate(2);
-        expect_err(&mut rep, "op6: 2 аккаунта = NotEnoughAccountKeys", x.send(vec![ix], &[]), E_KEYS);
+        expect_err(&mut rep, "op6: 2 accounts = NotEnoughAccountKeys", x.send(vec![ix], &[]), E_KEYS);
         let mut ix = x.cancel_ix(); ix.accounts[2] = r(x.rec);
-        expect_err(&mut rep, "op6: дубликат = 109", x.send(vec![ix], &[]), 109);
+        expect_err(&mut rep, "op6: duplicate = 109", x.send(vec![ix], &[]), 109);
         let mut ix = x.cancel_ix(); ix.accounts[2] = r(o.pubkey());
-        expect_err(&mut rep, "op6: owner без подписи = MissingRequiredSignature", x.send(vec![ix], &[]), E_SIG);
+        expect_err(&mut rep, "op6: owner not signing = MissingRequiredSignature", x.send(vec![ix], &[]), E_SIG);
         let rd = x.data(&x.rec);
         let mut bad = rd.clone(); bad[0] = 0; x.set_data(x.rec, bad);
-        expect_err(&mut rep, "op6: магия квитанции = 100", x.send(vec![x.cancel_ix()], &[&o]), 100);
+        expect_err(&mut rep, "op6: receipt magic = 100", x.send(vec![x.cancel_ix()], &[&o]), 100);
         let mut bad = rd.clone(); put64(&mut bad, 88, 2500); x.set_data(x.rec, bad);
         expect_err(&mut rep, "op6: totalPendingShares < pending = ArithmeticOverflow", x.send(vec![x.cancel_ix()], &[&o]), 0x18 << 32);
         x.set_data(x.rec, rd.clone());
-        expect_ok(&mut rep, "op5: запрос 2500", x.send(vec![x.request_ix(2500)], &[&o]));
+        expect_ok(&mut rep, "op5: request 2500", x.send(vec![x.request_ix(2500)], &[&o]));
         x.set_slot(SLOT0 + 5);
-        let l = expect_ok(&mut rep, "op6: отмена", x.send(vec![x.cancel_ix()], &[&o]));
-        rep.check("op6: событие 66 (oldPend 2500, newPend 0, slot, 0)", has(&l, &log64(66, 2500, 0, SLOT0 + 5, 0)), format!("{l:?}"));
+        let l = expect_ok(&mut rep, "op6: cancel", x.send(vec![x.cancel_ix()], &[&o]));
+        rep.check("op6: event 66 (oldPend 2500, newPend 0, slot, 0)", has(&l, &log64(66, 2500, 0, SLOT0 + 5, 0)), format!("{l:?}"));
         let rd2 = x.data(&x.rec);
-        rep.check("op6: квитанция очищена, startSlot = slot, накоплены только активные доли",
+        rep.check("op6: receipt cleared, startSlot = slot, only active shares accrued",
             rd64(&rd2, 88) == 0 && rd64(&rd2, 96) == 0 && rd64(&rd2, 112) == 0 && rd64(&rd2, 120) == 0 && rd64(&rd2, 104) == SLOT0 + 5
             && rd64(&rd2, 136) == 10_000 * (SLOT0 - 500) + 7_500 * 5, format!("{:?}", &rd2[72..152]));
         rep.check("op6: vault.totalPendingShares = 0", rd64(&x.data(&x.vault), 296) == 0, String::new());
     }
 
-    println!("== op 9 SettleMaturedWithdrawVault: проверки по порядку и выплата через Core op 7 + SPL");
+    println!("== op 9 SettleMaturedWithdrawVault: checks in order and payout via Core op 7 + SPL");
     {
         let mut x = W::new(&vault_so, &core_so);
         let o = x.owner.insecure_clone();
-        expect_ok(&mut rep, "op5: запрос 2500", x.send(vec![x.request_ix(2500)], &[&o]));
+        expect_ok(&mut rep, "op5: request 2500", x.send(vec![x.request_ix(2500)], &[&o]));
         let mut ix = x.settle_ix(); ix.accounts.truncate(10);
-        expect_err(&mut rep, "op9: 10 аккаунтов = InvalidInstructionData", x.send(vec![ix], &[]), E_IXDATA);
+        expect_err(&mut rep, "op9: 10 accounts = InvalidInstructionData", x.send(vec![ix], &[]), E_IXDATA);
         let mut ix = x.settle_ix(); ix.accounts[6] = r(x.mint);
-        expect_err(&mut rep, "op9: дубликат = 109", x.send(vec![ix], &[]), 109);
+        expect_err(&mut rep, "op9: duplicate = 109", x.send(vec![ix], &[]), 109);
         let mut ix = x.settle_ix(); ix.accounts[2] = r(o.pubkey());
-        expect_err(&mut rep, "op9: owner не writable = InvalidAccountData", x.send(vec![ix], &[]), E_ACCDATA);
+        expect_err(&mut rep, "op9: owner not writable = InvalidAccountData", x.send(vec![ix], &[]), E_ACCDATA);
         let mut ix = x.settle_ix(); ix.accounts[10] = r(tok());  ix.accounts[9] = r(tok22());
         expect_err(&mut rep, "op9: percProg != vault.percProg = 503", x.send(vec![ix], &[]), 503);
         let mut ix = x.settle_ix(); ix.accounts[4] = w(x.mkt);
         expect_err(&mut rep, "op9: dex != vault.dex = 127", x.send(vec![ix], &[]), 127);
         let mut ix = x.settle_ix(); ix.accounts[9] = r(tok22());
-        expect_err(&mut rep, "op9: tokProg Token-2022 = 120 (только SPL Token)", x.send(vec![ix], &[]), 120);
+        expect_err(&mut rep, "op9: tokProg Token-2022 = 120 (SPL Token only)", x.send(vec![ix], &[]), 120);
         let dd = x.data(&x.dest);
         let (dest, mint) = (x.dest, x.mint);
         x.put(dest, tok22(), dd.clone());
-        expect_err(&mut rep, "op9: получатель у Token-2022 = 505 (только SPL Token)", x.send(vec![x.settle_ix()], &[]), 505);
+        expect_err(&mut rep, "op9: Token-2022 destination = 505 (SPL Token only)", x.send(vec![x.settle_ix()], &[]), 505);
         let mut bad = dd.clone(); bad[108] = 0; x.put(dest, tok(), bad);
-        expect_err(&mut rep, "op9: получатель не инициализирован = 505", x.send(vec![x.settle_ix()], &[]), 505);
+        expect_err(&mut rep, "op9: destination not initialised = 505", x.send(vec![x.settle_ix()], &[]), 505);
         let stranger = Keypair::new().pubkey();
         x.put(dest, tok(), tok_acc(&mint, &stranger, 0));
-        expect_err(&mut rep, "op9: получатель не владелец квитанции = 111", x.send(vec![x.settle_ix()], &[]), 111);
+        expect_err(&mut rep, "op9: destination not owned by the receipt owner = 111", x.send(vec![x.settle_ix()], &[]), 111);
         let op = o.pubkey();
         x.put(dest, tok(), tok_acc(&stranger, &op, 0));
-        expect_err(&mut rep, "op9: mint получателя != dex.quoteMint = 112", x.send(vec![x.settle_ix()], &[]), 112);
+        expect_err(&mut rep, "op9: destination mint != dex.quoteMint = 112", x.send(vec![x.settle_ix()], &[]), 112);
         x.put(dest, tok(), dd.clone());
         let vd = x.data(&x.vault);
         x.edit(x.vault, |d| put64(d, 136, 10_000));
         expect_err(&mut rep, "op9: lockup (lastDeposit 500 + 10000 > slot) = 501", x.send(vec![x.settle_ix()], &[]), 501);
         x.set_data(x.vault, vd.clone());
-        expect_err(&mut rep, "op9: до withdrawUnlockSlot = 514", x.send(vec![x.settle_ix()], &[]), 514);
+        expect_err(&mut rep, "op9: before withdrawUnlockSlot = 514", x.send(vec![x.settle_ix()], &[]), 514);
         x.set_slot(SLOT0 + DELAY);
         let pd = x.data(&x.pfl);
         x.edit(x.pfl, |d| put64(d, 104, 1));
-        expect_err(&mut rep, "op9: totalIm != 0 и 11 аккаунтов = NotEnoughAccountKeys (pvDepositMktCount)", x.send(vec![x.settle_ix()], &[]), E_KEYS);
+        expect_err(&mut rep, "op9: totalIm != 0 and 11 accounts = NotEnoughAccountKeys (pvDepositMktCount)", x.send(vec![x.settle_ix()], &[]), E_KEYS);
         let mut ix = x.settle_ix();
         for _ in 0..3 { ix.accounts.push(r(Keypair::new().pubkey())); }
-        expect_err(&mut rep, "op9: totalIm != 0, 1 рынок + ammCtx + фид = 507 (сверка спота не перенесена)", x.send(vec![ix], &[]), 507);
+        expect_err(&mut rep, "op9: totalIm != 0, 1 market + ammCtx + feed = 507 (spot check not ported)", x.send(vec![ix], &[]), 507);
         x.set_data(x.pfl, pd.clone());
         let mut ix = x.settle_ix(); ix.accounts[8] = w(x.mkt);
-        expect_err(&mut rep, "op9: выплата, Core op 7 с чужим хранилищем = 113 (ошибка Core)", x.send(vec![ix], &[]), 113);
+        expect_err(&mut rep, "op9: payout, Core op 7 with a foreign vault = 113 (Core error)", x.send(vec![ix], &[]), 113);
         let mut ix = x.settle_ix();
         for _ in 0..9 { ix.accounts.push(r(Keypair::new().pubkey())); }
-        expect_err(&mut rep, "op9: 9 хвостовых рынков при выплате = 103", x.send(vec![ix], &[]), 103);
+        expect_err(&mut rep, "op9: 9 trailing markets on payout = 103", x.send(vec![ix], &[]), 103);
 
-        let l = expect_ok(&mut rep, "op9: settle после таймера, выплата через Core op 7 и SPL", x.send(vec![x.settle_ix()], &[]));
-        rep.check("op9: события sol_log_64 нет (как в Lean)", !l.iter().any(|s| s.starts_with("Program log: 0x")), format!("{l:?}"));
+        let l = expect_ok(&mut rep, "op9: settle after the timer, payout via Core op 7 and SPL", x.send(vec![x.settle_ix()], &[]));
+        rep.check("op9: no sol_log_64 event (as in Lean)", !l.iter().any(|s| s.starts_with("Program log: 0x")), format!("{l:?}"));
         // payout = min(live 2500*40000/50000 = 2000, exitCap 2000 * 2500/2500 = 2000)
         let dest_amt = rd64(&x.data(&x.dest), 64);
-        rep.check("op9: получатель получил 2000 токенов", dest_amt == 2000, format!("{dest_amt}"));
+        rep.check("op9: destination received 2000 tokens", dest_amt == 2000, format!("{dest_amt}"));
         let vd2 = x.data(&x.vault); let rd2 = x.data(&x.rec); let pd2 = x.data(&x.pfl); let dx = x.data(&x.dex);
         rep.check("op9: vault totalShares 47500, totalPending 0", rd64(&vd2, 152) == 47_500 && rd64(&vd2, 296) == 0, String::new());
-        rep.check("op9: квитанция shares 7500, minShares 7500, очередь пуста",
+        rep.check("op9: receipt shares 7500, minShares 7500, queue empty",
             rd64(&rd2, 72) == 7500 && rd64(&rd2, 128) == 7500 && rd64(&rd2, 88) == 0 && rd64(&rd2, 120) == 0 && rd64(&rd2, 96) == 0,
             format!("{:?}", &rd2[72..152]));
-        rep.check("op9: портфель capital 38000, Dex vaultBalance и totalCapital -2000",
+        rep.check("op9: portfolio capital 38000, Dex vaultBalance and totalCapital -2000",
             rd64(&pd2, 88) == 38_000 && rd64(&dx, 88) == 998_000 && rd64(&dx, 96) == 998_000, String::new());
-        rep.check("op9: хранилище -2000", rd64(&x.data(&x.dvault), 64) == 998_000, String::new());
-        expect_err(&mut rep, "op9: повторный settle = 512", x.send(vec![x.settle_ix()], &[]), 512);
+        rep.check("op9: vault -2000", rd64(&x.data(&x.dvault), 64) == 998_000, String::new());
+        expect_err(&mut rep, "op9: repeated settle = 512", x.send(vec![x.settle_ix()], &[]), 512);
     }
 
-    println!("== op 9: вся квитанция в очереди, квитанция закрывается, рента владельцу");
+    println!("== op 9: the whole receipt queued, the receipt closes, rent to the owner");
     {
         let mut x = W::new(&vault_so, &core_so);
         let o = x.owner.insecure_clone();
-        expect_ok(&mut rep, "op5: запрос всех 10000 долей", x.send(vec![x.request_ix(10_000)], &[&o]));
+        expect_ok(&mut rep, "op5: request all 10000 shares", x.send(vec![x.request_ix(10_000)], &[&o]));
         x.set_slot(SLOT0 + DELAY + 7);
         let (own0, rec0) = (x.lam(&o.pubkey()), x.lam(&x.rec));
-        expect_ok(&mut rep, "op9: settle всей квитанции (подписывает только payer)", x.send(vec![x.settle_ix()], &[]));
+        expect_ok(&mut rep, "op9: settle of the whole receipt (only the payer signs)", x.send(vec![x.settle_ix()], &[]));
         let rd = x.svm.get_account(&x.rec);
-        rep.check("op9: квитанция закрыта (0 лампортов, рантайм удалил)", rd.map(|a| a.lamports).unwrap_or(0) == 0, String::new());
-        rep.check("op9: рента квитанции ушла владельцу", x.lam(&o.pubkey()) == own0 + rec0, format!("{} vs {}", x.lam(&o.pubkey()), own0 + rec0));
-        rep.check("op9: выплата 8000 = min(10000*40000/50000, exitCap 8000)", rd64(&x.data(&x.dest), 64) == 8000, String::new());
+        rep.check("op9: receipt closed (0 lamports, deleted by the runtime)", rd.map(|a| a.lamports).unwrap_or(0) == 0, String::new());
+        rep.check("op9: receipt rent went to the owner", x.lam(&o.pubkey()) == own0 + rec0, format!("{} vs {}", x.lam(&o.pubkey()), own0 + rec0));
+        rep.check("op9: payout 8000 = min(10000*40000/50000, exitCap 8000)", rd64(&x.data(&x.dest), 64) == 8000, String::new());
     }
 
-    println!("== прочее");
+    println!("== other");
     {
         let mut x = W::new(&vault_so, &core_so);
         let ix = Instruction { program_id: x.vp, accounts: vec![w(x.vault)], data: vec![3] };
-        expect_err(&mut rep, "op 3 (не написана) = 123 invalidInstruction", x.send(vec![ix], &[]), 123);
+        expect_err(&mut rep, "op 3 (not written) = 123 invalidInstruction", x.send(vec![ix], &[]), 123);
         let ix = Instruction { program_id: x.vp, accounts: vec![w(x.vault)], data: vec![] };
-        expect_err(&mut rep, "пустые данные = InvalidInstructionData", x.send(vec![ix], &[]), E_IXDATA);
+        expect_err(&mut rep, "empty data = InvalidInstructionData", x.send(vec![ix], &[]), E_IXDATA);
     }
 
-    println!("ИТОГ: прошло {}, упало {}", rep.ok, rep.bad);
+    println!("TOTAL: passed {}, failed {}", rep.ok, rep.bad);
     if rep.bad > 0 { std::process::exit(1); }
 }

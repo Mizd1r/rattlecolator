@@ -1,103 +1,103 @@
-# 2026-12-21T01:47:08Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 09db014c0c45933e; 
-== InitPool: каждая проверка Lean по порядку
-OK   InitPool: 6 аккаунтов = NotEnoughAccountKeys
-OK   InitPool: дубликат аккаунта = 109 aliasedAccounts
-OK   InitPool: данные 17 байт = InvalidInstructionData
-OK   InitPool: payer без подписи = MissingRequiredSignature
-OK   InitPool: pool не writable = InvalidAccountData
-OK   InitPool: payer не writable = InvalidAccountData
-OK   InitPool: checkSystemProg (не системная программа) = IncorrectProgramId
-OK   InitPool: pool подписывает = 103 invalidParams
+# 2026-12-21T02:07:43Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 58417060708530e9; 
+== InitPool: every Lean check in order
+OK   InitPool: 6 accounts = NotEnoughAccountKeys
+OK   InitPool: duplicate account = 109 aliasedAccounts
+OK   InitPool: 17 bytes of data = InvalidInstructionData
+OK   InitPool: payer not signing = MissingRequiredSignature
+OK   InitPool: pool not writable = InvalidAccountData
+OK   InitPool: payer not writable = InvalidAccountData
+OK   InitPool: checkSystemProg (not the system program) = IncorrectProgramId
+OK   InitPool: pool signs = 103 invalidParams
 OK   InitPool: poolKind 2 = 103
 OK   InitPool: cooldown > MAX_COOLDOWN_SLOTS = 103
 OK   InitPool: delay > MAX_WITHDRAW_DELAY_SLOTS = 103
 OK   InitPool: rentLamports < 2 060 160 = 103
-OK   InitPool: pool не у системной программы = AccountAlreadyInitialized
-OK   InitPool: pool с данными = AccountAlreadyInitialized
-OK   InitPool: mkt не у percProg = IllegalOwner
-OK   InitPool: mkt короче 464 = InvalidAccountData
-OK   InitPool: магия mkt = 100
+OK   InitPool: pool not owned by the system program = AccountAlreadyInitialized
+OK   InitPool: pool with data = AccountAlreadyInitialized
+OK   InitPool: mkt not owned by percProg = IllegalOwner
+OK   InitPool: mkt shorter than 464 = InvalidAccountData
+OK   InitPool: mkt magic = 100
 OK   InitPool: mkt.dex != dex = 501 dexMismatch
 OK   InitPool: mkt.insuranceAuth != pool = 506 authMismatch
-OK   InitPool: dex не у percProg = IllegalOwner
-OK   InitPool: dex короче 136 = InvalidAccountData
-OK   InitPool: магия dex = 100
+OK   InitPool: dex not owned by percProg = IllegalOwner
+OK   InitPool: dex shorter than 136 = InvalidAccountData
+OK   InitPool: dex magic = 100
 OK   InitPool: dex.quoteMint != mint = 503 mintMismatch
-OK   InitPool: неверный bump отклонён рантаймом (err: InstructionError(0, PrivilegeEscalation))
-OK   InitPool: успех на предоплаченном адресе (4 сида, delay 0) (5967 CU)
-OK   InitPool: пул 168 байт, владелец модуль, рента ровно rentLamports
-OK   InitPool: байты пула как InsPoolOff в Lean
-OK   InitPool: событие 51 (cooldown, bump, delay, 0)
-OK   InitPool: повтор = AccountAlreadyInitialized
-OK   InitPool: буферный пул (kind 1, buf_pool) (5964 CU)
-OK   InitPool kind 1: байт poolKind = 1, событие 51
-== Полный цикл страхового пула с CPI в Core-заглушку (delay 10, 5 сидов)
+OK   InitPool: wrong bump rejected by the runtime (err: InstructionError(0, PrivilegeEscalation))
+OK   InitPool: success on a pre-funded address (4 seeds, delay 0) (5967 CU)
+OK   InitPool: pool 168 bytes, owned by the module, rent exactly rentLamports
+OK   InitPool: pool bytes as InsPoolOff in Lean
+OK   InitPool: event 51 (cooldown, bump, delay, 0)
+OK   InitPool: repeat = AccountAlreadyInitialized
+OK   InitPool: buffer pool (kind 1, buf_pool) (5964 CU)
+OK   InitPool kind 1: poolKind byte = 1, event 51
+== Full insurance pool cycle with CPI into the Core stub (delay 10, 5 seeds)
 OK   InitPool delay 10 (6013 CU)
-OK   событие 51 с delay 10
-OK   Deposit: Token-2022 = 120 (только SPL Token)
-OK   Deposit: свежая квитанция без подписи = MissingRequiredSignature
-OK   Deposit: первый вклад <= DEAD_INS_SHARES = 103
-OK   Deposit: minShares не выполнен = 510
+OK   event 51 with delay 10
+OK   Deposit: Token-2022 = 120 (the Core stub takes SPL Token only)
+OK   Deposit: fresh receipt not signing = MissingRequiredSignature
+OK   Deposit: first deposit <= DEAD_INS_SHARES = 103
+OK   Deposit: minShares not met = 510
 OK   Deposit 5.0 (CPI Core op 8, SPL TransferChecked) (6490 CU)
-OK   событие 52 (amount, minted, newTotalShares, nav) = (5000000, 4999000, 5000000, 0)
-OK   Core: mkt.insurance = 5000000, хранилище 5000000 токенов
+OK   event 52 (amount, minted, newTotalShares, nav) = (5000000, 4999000, 5000000, 0)
+OK   Core: mkt.insurance = 5000000, vault holds 5000000 tokens
 OK   Core: dex.totalInsurance = dex.vaultBalance = 5000000
-OK   Deposit 1.0 в существующую квитанцию (6431 CU)
-OK   событие 52 = (1000000, 1000000, 6000000, 5000000)
-OK   Withdraw без RequestWithdraw = 511
+OK   Deposit 1.0 into an existing receipt (6431 CU)
+OK   event 52 = (1000000, 1000000, 6000000, 5000000)
+OK   Withdraw without RequestWithdraw = 511
 OK   RequestWithdraw 3000000 (1065 CU)
-OK   событие 55 (shares, unlock, exitCap, slot) = (3000000, 1015, 3000000, 1005)
-OK   RequestWithdraw повторно = 514
-OK   Withdraw до таймера = 513
+OK   event 55 (shares, unlock, exitCap, slot) = (3000000, 1015, 3000000, 1005)
+OK   RequestWithdraw again = 514
+OK   Withdraw before the timer = 513
 OK   CancelWithdraw (636 CU)
-OK   событие 56 (slot, 0, 0, 0)
-OK   RequestWithdraw 3000000 снова (1065 CU)
-OK   Withdraw больше запроса = 512
-OK   Withdraw с minPayout выше выплаты = 515
-OK   Withdraw с выплатой и Token-2022 = 120
-OK   Withdraw 3000000 (CPI Core op 9 с подписью PDA пула, 3 уровня) (6889 CU)
-OK   событие 53 (burn, payout, newTotalShares, cash) = (3000000, 3000000, 3000000, 6000000)
-OK   пользователь получил 3000000 токенов
-OK   квитанция: shares 2999000, очередь очищена
-OK   CloseReceipt с долями = 509
-OK   RequestWithdraw остатка (1065 CU)
-OK   Withdraw остатка (6887 CU)
-OK   в хранилище остались ровно DEAD_INS_SHARES = 1000
+OK   event 56 (slot, 0, 0, 0)
+OK   RequestWithdraw 3000000 again (1065 CU)
+OK   Withdraw more than requested = 512
+OK   Withdraw with minPayout above the payout = 515
+OK   Withdraw with payout and Token-2022 = 120
+OK   Withdraw 3000000 (CPI Core op 9 signed by the pool PDA, 3 levels) (6889 CU)
+OK   event 53 (burn, payout, newTotalShares, cash) = (3000000, 3000000, 3000000, 6000000)
+OK   the user received 3000000 tokens
+OK   receipt: shares 2999000, queue cleared
+OK   CloseReceipt with shares = 509
+OK   RequestWithdraw of the remainder (1065 CU)
+OK   Withdraw of the remainder (6887 CU)
+OK   exactly DEAD_INS_SHARES = 1000 left in the vault
 OK   CloseReceipt (585 CU)
-OK   событие 54 (рента, 0, 0, 0)
-OK   рента квитанции вернулась владельцу
-== Буферный пул: Deposit через Core op 24, Withdraw через op 25 (подпись bufferAuth = PDA buf_pool)
+OK   event 54 (rent, 0, 0, 0)
+OK   receipt rent returned to the owner
+== Buffer pool: Deposit via Core op 24, Withdraw via op 25 (signed by bufferAuth = PDA buf_pool)
 OK   InitPool kind 1 (5964 CU)
-OK   Deposit в буферный пул (Core op 24) (6342 CU)
+OK   Deposit into the buffer pool (Core op 24) (6342 CU)
 OK   Core: mkt.buffer = 2000000, mkt.insurance = 0, dex.totalBuffer = 2000000
-OK   Withdraw из буферного пула без задержки (Core op 25) (6691 CU)
-OK   событие 53 = (999000, 999000, 1001000, 2000000)
+OK   Withdraw from the buffer pool without delay (Core op 25) (6691 CU)
+OK   event 53 = (999000, 999000, 1001000, 2000000)
 OK   Core: mkt.buffer = 1001000
-== Deposit при I + F >= 2^64: halfDen, nav с насыщением
+== Deposit with I + F >= 2^64: halfDen, saturating nav
 OK   InitPool (5967 CU)
 OK   Deposit 5.0 (6487 CU)
-OK   Deposit 1.0 при I + F = 2^64 + 2 (6840 CU)
-OK   событие 52 = (1000000, 249999, 2^62 + 249999, u64::MAX)
-== Core-заглушка: op 5/6/7 (портфель 976 байт), op 9/25 авторитеты, checkDexVaultAndMint
+OK   Deposit 1.0 with I + F = 2^64 + 2 (6840 CU)
+OK   event 52 = (1000000, 249999, 2^62 + 249999, u64::MAX)
+== Core stub: op 5/6/7 (976-byte portfolio), op 9/25 authorities, checkDexVaultAndMint
 OK   Core op 5 InitPortfolio (1712 CU)
-OK   портфель: магия PFLO, dex @24, owner @56, остальное нули
-OK   Core op 5 повторно = AccountAlreadyInitialized
-OK   Core op 6 с Token-2022 = 120
+OK   portfolio: magic PFLO, dex @24, owner @56, the rest zeros
+OK   Core op 5 again = AccountAlreadyInitialized
+OK   Core op 6 with Token-2022 = 120
 OK   Core op 6 DepositCollateral 7000000 (2635 CU)
-OK   портфель capital = 7000000, dex.totalCapital = 7000000
-OK   Core op 7 больше capital = 108
-OK   Core op 7 не владелец портфеля = 111
-OK   Core op 7: остаток ниже totalIm = 107
-OK   Core op 7: нога не обновлена в этом слоте = 122
+OK   portfolio capital = 7000000, dex.totalCapital = 7000000
+OK   Core op 7 more than capital = 108
+OK   Core op 7 not the portfolio owner = 111
+OK   Core op 7: remainder below totalIm = 107
+OK   Core op 7: leg not refreshed in this slot = 122
 OK   Core op 7: lockedMm < cachedMm = 107
-OK   Core op 7: свежая нога с позицией не поддерживается заглушкой = 122
-OK   Core op 7 WithdrawCollateral 2500000 (плоская нога пропускается) (3184 CU)
-OK   op 7: токены пришли, capital 4500000, dex.vaultBalance 4500000
-OK   Core op 8 DepositInsurance напрямую (донат) (2646 CU)
-OK   Core op 9 подпись не insuranceAuth = 102
-OK   Core op 25 подпись не bufferAuth = 102
-OK   Core op 8 чужой mint = 112 mintMismatch
-OK   Core op 8 чужое хранилище = 113 vaultMismatch
+OK   Core op 7: a fresh leg with a position is not supported by the stub = 122
+OK   Core op 7 WithdrawCollateral 2500000 (a flat leg is skipped) (3184 CU)
+OK   op 7: tokens arrived, capital 4500000, dex.vaultBalance 4500000
+OK   Core op 8 DepositInsurance directly (donation) (2646 CU)
+OK   Core op 9 signer not insuranceAuth = 102
+OK   Core op 25 signer not bufferAuth = 102
+OK   Core op 8 foreign mint = 112 mintMismatch
+OK   Core op 8 foreign vault = 113 vaultMismatch
 OK   Core op 8 mkt.dex != dex = 127 dexMismatch
 OK   Core op 8 srcTok = vault = 109
-ИТОГ ins_checks: прошло 96, упало 0
+TOTAL ins_checks: passed 96, failed 0

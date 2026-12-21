@@ -21044,8 +21044,8 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------
-// Rattlecolator: прогон тестов toly, которым нужен только Core (+ InsuranceModule),
-// против Core на Rattle. Каждый тест в catch_unwind, итог PASS/FAIL построчно.
+// Rattlecolator: run toly's tests that need only Core (+ InsuranceModule)
+// against the Rattle Core. Each test runs in catch_unwind, PASS/FAIL per line.
 // ---------------------------------------------------------------------------
 pub fn run_core_only(elf: &[u8], ins_elf: &[u8], filter: &str) -> (usize, usize) {
     let core_tests: Vec<(&str, fn(&[u8]))> = vec![

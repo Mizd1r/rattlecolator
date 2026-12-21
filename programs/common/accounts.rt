@@ -1,11 +1,11 @@
 // ---------------------------------------------------------------------------
-// Разбор входа программы (Agave ABI v1): один проход по аккаунтам, заголовки в таблице.
+// Program input parsing (Agave ABI v1): one pass over the accounts, headers kept in a table.
 //
-// Нужен lib/cpi.rt рядом, как `cpi` (берёт ACC_* и entry_after). Таблица лежит в куче
-// после области cpi (первые 1400 байт): TBL (16 указателей), DUPS (16 флагов), IXLEN_AT.
+// Needs lib/cpi.rt next to it as `cpi` (uses ACC_* and entry_after). The table lives on the heap
+// after the cpi area (first 1400 bytes): TBL (16 pointers), DUPS (16 flags), IXLEN_AT.
 //
-// Семантика как у LeanSVM.Input: аккаунт-дубликат (первый байт не 0xff) получает заголовок
-// того аккаунта, который он повторяет, и флаг в DUPS; requireNonDup = !is_dup(i).
+// Same semantics as LeanSVM.Input: a duplicate account (first byte not 0xff) gets the header
+// of the account it repeats and a flag in DUPS; requireNonDup = !is_dup(i).
 // ---------------------------------------------------------------------------
 
 use sol::*;
@@ -15,7 +15,7 @@ use super::cpi::*;
 pub const TBL: u64 = 0x3_0000_0800;
 pub const DUPS: u64 = 0x3_0000_0900;
 pub const IXLEN_AT: u64 = 0x3_0000_0980;
-// 32 записи по 8 байт: TBL 0x800..0x900, DUPS 0x900..0x920 (Vault op 9: 11 + до 8 рынков)
+// 32 entries of 8 bytes: TBL 0x800..0x900, DUPS 0x900..0x920 (Vault op 9: 11 + up to 8 markets)
 pub const MAX_ACC: u64 = 32;
 
 pub fn load_accounts(input: u64) -> u64 {
@@ -33,7 +33,7 @@ pub fn load_accounts(input: u64) -> u64 {
                 store_u8(DUPS + i, 0);
             }
         }
-        // entry_after читает длину данных из байт 4..8 заголовка: записать её туда (как accounts_ok)
+        // entry_after reads the data length from bytes 4..8 of the header: write it there (like accounts_ok)
         if d == 0xff { store_u32(at + ACC_ORIGINAL_LEN, load_u64(at + ACC_DATA_LEN) as u32); }
         at = entry_after(at);
         i += 1;
@@ -57,10 +57,10 @@ pub fn ix_data() -> u64 { load_u64(IXLEN_AT).wrapping_add(8) }
 pub fn prog_key() -> u64 { ix_data().wrapping_add(ix_len()) }
 pub fn ixd8(off: u64) -> u64 { load_u8(ix_data().wrapping_add(off)) as u64 }
 pub fn ixd64(off: u64) -> u64 { load_u64(ix_data().wrapping_add(off)) }
-/// u32 по смещению 0 данных аккаунта (магия)
+/// u32 at offset 0 of the account data (magic)
 pub fn magic_of(i: u64) -> u32 { load_u32(dat(i)) }
 
-/// parseStrictK: первые k аккаунтов не дубликаты (первый по порядку даёт ошибку)
+/// parseStrictK: the first k accounts are not duplicates (the first one in order gives the error)
 pub fn no_dups(k: u64) -> bool {
     let mut i: u64 = 0;
     while i < k {

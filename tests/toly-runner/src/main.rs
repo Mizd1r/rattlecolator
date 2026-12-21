@@ -2101,7 +2101,7 @@ impl Rng {
 /// `e_machine == EM_BPF (247)`, `e_entry == 0x100000000`, `e_flags == 3 (SBPFVersion::V3)`,
 /// `e_phnum ∈ 1..=2`, and every PHDR is `PT_LOAD (1)` (zero `PT_DYNAMIC`, zero relocations).
 fn assert_sbpf_v3_elf(name: &str, elf: &[u8]) {
-    // Rattlecolator: проверка формата ELF lean-svm (e_entry, 0 relocs); ELF rattlec другой раскладки
+    // Rattlecolator: lean-svm ELF format check (e_entry, 0 relocs); rattlec ELFs have a different layout
     if std::env::var("RC_SKIP_ELF_ASSERT").is_ok() { return; }
     assert!(elf.len() >= 64, "{name}: ELF truncated (< 64 bytes)");
     assert_eq!(&elf[0..4], b"\x7fELF", "{name}: bad ELF magic");
@@ -2167,8 +2167,8 @@ fn mainnet_svm() -> LiteSVM {
 }
 
 fn main() {
-    // Rattlecolator: RC_MODE=core-only CORE_SO=... INS_SO=... [RC_FILTER=...] гонит тесты toly,
-    // которым нужен только Core (+ InsuranceModule), против Core на Rattle.
+    // Rattlecolator: RC_MODE=core-only CORE_SO=... INS_SO=... [RC_FILTER=...] runs toly's tests
+    // that need only Core (+ InsuranceModule) against the Rattle Core.
     if std::env::var("RC_MODE").map(|v| v == "core-only").unwrap_or(false) {
         let core = std::fs::read(std::env::var("CORE_SO").expect("CORE_SO")).expect("read CORE_SO");
         let ins = std::fs::read(std::env::var("INS_SO").expect("INS_SO")).expect("read INS_SO");
@@ -3042,7 +3042,7 @@ fn main() {
     );
 
     if std::env::var("RC_STOP_BEFORE_9").is_ok() {
-        println!("RESULT SUITES 1-8 PASS (дальше нужны ELF компаньонов Lean)");
+        println!("RESULT SUITES 1-8 PASS (the next suites need the Lean companion ELFs)");
         return;
     }
     // =========================================================================

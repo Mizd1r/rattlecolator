@@ -3,7 +3,7 @@ name = "harness"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "LiteSVM-проверки программ Percolator Rattle: фикстуры toly байт в байт и построчные проверки ins + Core-заглушки"
+description = "LiteSVM checks of the Rattlecolator programs: toly's fixtures byte for byte, line-by-line checks, rc end to end, diff-test"
 
 [workspace]
 

@@ -9,3 +9,4 @@ results/logs/*.tmp
 *.env
 *keypair*.json
 node_modules/
+__pycache__/

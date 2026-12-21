@@ -36,7 +36,7 @@ run toly-core-tests env RC_MODE=core-only CORE_SO="$B/core.so" INS_SO="$B/ins.so
   cat "$B/SHA256SUMS"
   echo
   for f in fixtures-12 fixtures-19 ins_checks vault_checks rc_e2e toly-core-tests; do
-    printf '%-16s %s\n' "$f" "$(grep -E '^(ИТОГ|RESULT TOTAL|TOTAL|ИТОГ rc_e2e)' "$OUT/$f.log" | tail -1)"
+    printf '%-16s %s\n' "$f" "$(grep -E '^(TOTAL|RESULT TOTAL)' "$OUT/$f.log" | tail -1)"
   done
 } > "$ROOT/results/SUMMARY.txt"
 cat "$ROOT/results/SUMMARY.txt"

@@ -1,7 +1,7 @@
--- Что сверяется по вектору (как svm-antt tools/difftest Report):
---   ok:        [0, затем по каждому ключу: лампорты, владелец, длина данных, контрольная сумма данных]
+-- What is compared per vector (as svm-antt tools/difftest Report):
+--   ok:        [0, then for each key: lamports, owner, data length, data checksum]
 --   ixErr i e: [1, i, e]        rentErr k: [2, k]
--- Контрольная сумма: схема Горнера, h := (h * 257 + b + 1) mod (2^61 - 1).
+-- Checksum: Horner scheme, h := (h * 257 + b + 1) mod (2^61 - 1).
 from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌%◌
 from native.List use length
 from std.List use List, [], ◌∷◌
@@ -24,7 +24,7 @@ report ks (txOk db) = 0 ∷ accs db ks
 report ks (ixErr i e) = 1 ∷ i ∷ e ∷ []
 report ks (rentErr k) = 2 ∷ k ∷ []
 
--- отчёты подряд, каждый с длиной впереди (один `antt nf` на файл векторов)
+-- reports back to back, each prefixed by its length (one `antt nf` per vector file)
 unfoldable pub cat : List (List ℕ) → List ℕ
 cat [] = []
 cat (r ∷ rs) = length r ∷ std.List.◌++◌ r (cat rs)

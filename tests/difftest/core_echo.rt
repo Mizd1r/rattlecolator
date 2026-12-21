@@ -1,11 +1,11 @@
 #![dialect(Rust)]
-//! coreEcho для дифф-теста (только тесты, не деплоится): Core, который принимает любой CPI и
-//! записывает, ЧТО ему передали, в данные аккаунта 1 (рынок) по смещению 464 (за концом Market),
-//! если рынок принадлежит этой программе и длина данных >= 548. Так дифф-тест видит данные CPI
-//! (op, amount), ключи и флаги signer/writable всех аккаунтов, а не только код возврата.
-//! Раскладка эха (84 байта): [0] 0xEC, [1] длина данных ix, [2] op, [3..11] amount u64,
-//! [11] число аккаунтов, затем 8 записей по 9 байт: младшие 8 байт ключа, флаги (signer | writable << 1).
-//! Та же функция на модели: research/difftest/model/src/Echo.antt (coreEcho).
+//! coreEcho for the diff-test (tests only, never deployed): a Core that accepts any CPI and
+//! records WHAT it was given into the data of account 1 (market) at offset 464 (past the end of Market),
+//! if the market is owned by this program and the data length is >= 548. This way the diff-test sees the CPI data
+//! (op, amount), the keys and the signer/writable flags of every account, not only the return code.
+//! Echo layout (84 bytes): [0] 0xEC, [1] ix data length, [2] op, [3..11] amount u64,
+//! [11] number of accounts, then 8 entries of 9 bytes: low 8 bytes of the key, flags (signer | writable << 1).
+//! The same function in the model: tests/difftest/model/src/Echo.antt (coreEcho).
 use sol::*;
 
 #[path = "../../vendor/rattlec-109dccc/lib/cpi.rt"]

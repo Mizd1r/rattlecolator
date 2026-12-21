@@ -1,22 +1,22 @@
-//! Дифф-тест страхового модуля на случайных входах (этап 1.3).
+//! Diff-test of the insurance module on random inputs.
 //!
-//! Один и тот же вектор (аккаунты до, инструкция, слот) прогоняется тремя способами:
-//!   A  наша rattlec-программа (app/build/ins.so) в LiteSVM;
-//!   B  сертифицированный ELF toly (insFullElf, research/proto/toly/insFull.so) в LiteSVM;
-//!   M  модель toly `perc.Ins.Module.dispatch` (percolator-rattle/src/Ins/Module.antt) через `antt nf`,
-//!      с рантайм-обёрткой svm-antt `svm.Runtime.Tx.run` (проверка ренты и commit), по образцу
+//! The same vector (accounts before, instruction, slot) is run three ways:
+//!   A  our rattlec program (build/ins.so) in LiteSVM;
+//!   B  toly's certified ELF (insFullElf, insFull.so built from his AnTT model) in LiteSVM;
+//!   M  toly's model `perc.Ins.Module.dispatch` (percolator-rattle/src/Ins/Module.antt) via `antt nf`,
+//!      with the svm-antt runtime wrapper `svm.Runtime.Tx.run` (rent check and commit), following
 //!      svm-antt tools/difftest.
-//! Core в обоих LiteSVM это coreEcho (app/tests/difftest/core_echo.rt), в модели его копия
-//! `dt.Echo.coreEcho`: он принимает любой CPI и пишет в рынок, что ему передали (op, amount, ключи,
-//! флаги), так что CPI сверяется по содержимому, а не только по коду возврата.
+//! Core in both LiteSVMs is coreEcho (tests/difftest/core_echo.rt), in the model its copy
+//! `dt.Echo.coreEcho`: it accepts any CPI and writes what it was given into the market (op, amount, keys,
+//! flags), so the CPI is compared by content, not only by return code.
 //!
-//! Сверка A с M: исход (успех / код ошибки / InsufficientFundsForRent) и у каждого аккаунта
-//! инструкции (кроме исполняемых) лампорты, владелец, длина и контрольная сумма данных.
-//! Сверка A с B: исход, полные байты всех аккаунтов и логи (события sol_log_64_), без строк CU.
-//! Op 0 InitPool в модели toly не портирован, такие векторы сверяются только с B.
+//! A vs M: outcome (success / error code / InsufficientFundsForRent) and for every account
+//! of the instruction (except executables) lamports, owner, length and a data checksum.
+//! A vs B: outcome, full bytes of all accounts and logs (sol_log_64_ events), without CU lines.
+//! Op 0 InitPool is not ported in toly's model; those vectors are compared with B only.
 //!
-//! ПРОВЕРЕНО ТЕСТАМИ, НЕ ДОКАЗАНО: совпадение на векторах не говорит ничего о входах, которых
-//! векторы не задели.
+//! CHECKED BY TESTS, NOT PROVEN: agreement on the vectors says nothing about inputs
+//! the vectors did not reach.
 //!
 //! difftest --n N --seed S --ins ins.so --elf insFull.so --echo core_echo.so --model DIR --antt PATH
 //!          [--jobs J] [--chunk C] [--keep]
@@ -55,7 +55,7 @@ const P61: u64 = 2305843009213693951;
 
 fn a(b: [u8; 32]) -> Address { Address::new_from_array(b) }
 
-// ---------------------------------------------------------------- случайность (детерминированная)
+// ---------------------------------------------------------------- randomness (deterministic)
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -73,7 +73,7 @@ impl Rng {
         for c in b.chunks_mut(8) { c.copy_from_slice(&self.next().to_le_bytes()); }
         a(b)
     }
-    /// «интересное» u64: границы, малые, типичные, огромные
+    /// an "interesting" u64: bounds, small, typical, huge
     fn val(&mut self) -> u64 {
         match self.below(14) {
             0 => 0,
@@ -94,7 +94,7 @@ impl Rng {
     }
 }
 
-// ---------------------------------------------------------------- вектор
+// ---------------------------------------------------------------- vector
 #[derive(Clone)]
 struct Acc { name: &'static str, key: Address, lamports: u64, owner: Address, data: Vec<u8> }
 
@@ -111,7 +111,7 @@ struct Vector {
 impl Vector {
     fn acc(&mut self, name: &str) -> Option<&mut Acc> { self.accs.iter_mut().find(|x| x.name == name) }
     fn op(&self) -> Option<u8> { self.data.first().copied() }
-    /// в модель идут все векторы, кроме op 0 страхового модуля (InitPool в модели toly не портирован)
+    /// every vector goes to the model except insurance op 0 (InitPool is not ported in toly's model)
     fn model_ok(&self) -> bool { self.label.starts_with('v') || self.op() != Some(0) }
 }
 
@@ -119,7 +119,7 @@ fn put(d: &mut [u8], o: usize, w: usize, v: &[u8]) { if o + w <= d.len() { d[o..
 fn p64(d: &mut [u8], o: usize, v: u64) { put(d, o, 8, &v.to_le_bytes()); }
 fn p32(d: &mut [u8], o: usize, v: u32) { put(d, o, 4, &v.to_le_bytes()); }
 fn pk(d: &mut [u8], o: usize, k: &Address) { put(d, o, 32, k.as_ref()); }
-/// лампорты за байт ренты в LiteSVM 0.18.4 (проверяется в main)
+/// lamports per byte of rent in LiteSVM 0.18.4 (checked in main)
 const LPB: u64 = 2575;
 fn rent(len: usize) -> u64 { (128 + len as u64) * LPB }
 
@@ -153,7 +153,7 @@ fn shares(rng: &mut Rng) -> u64 {
     }
 }
 
-/// базовый «почти правильный» вектор для op 1..5, затем мутации
+/// a base "almost valid" vector for op 1..5, then mutations
 fn gen_pool_op(rng: &mut Rng, id: usize, op: u8) -> Vector {
     let kind = if rng.chance(0.5) { 0u8 } else { 1 };
     let cooldown = match rng.below(4) { 0 | 1 => 0, 2 => rng.range(1, 1000), _ => rng.range(1, 1_512_000) };
@@ -225,7 +225,7 @@ fn gen_pool_op(rng: &mut Rng, id: usize, op: u8) -> Vector {
             }
             amount = if s_total == 0 { rng.range(1001, 1_000_000_000_000) } else { rng.range(1, 1_000_000_000_000) };
             if rng.chance(0.3) { extra = Some(if rng.chance(0.5) { 0 } else { rng.val() }); }
-            // целевые нарушения (порядок проверок виден, только когда ломаются сразу несколько)
+            // targeted violations (check order is visible only when several break at once)
             if rng.chance(0.1) { amount = if rng.chance(0.5) { 0 } else { rng.range(1, 1000) }; }
             if rng.chance(0.1) { extra = Some(rng.val()); }
         }
@@ -307,7 +307,7 @@ fn gen_pool_op(rng: &mut Rng, id: usize, op: u8) -> Vector {
     Vector { id, label, accs, metas, data, slot, muts: vec![] }
 }
 
-/// op 0 InitPool (только A против B: в модели toly op 0 не портирован)
+/// op 0 InitPool (A vs B only: op 0 is not ported in toly's model)
 fn gen_init(rng: &mut Rng, id: usize) -> Vector {
     let kind = if rng.chance(0.5) { 0u8 } else { 1 };
     let cooldown = if rng.chance(0.5) { 0 } else { rng.range(1, 1_512_000) };
@@ -338,7 +338,7 @@ fn gen_init(rng: &mut Rng, id: usize) -> Vector {
         Acc { name: "mint", key: mint, lamports: rent(82), owner: a(TOKEN), data: vec![0u8; 82] },
     ];
     if rng.chance(0.2) {
-        // пул с лампортами до инициализации (добор ренты Transfer'ом меньше или не нужен)
+        // pool with lamports before init (the rent top-up Transfer is smaller or not needed)
         accs.push(Acc { name: "pool", key: pool, lamports: rng.range(1, 3_000_000), owner: Address::default(), data: vec![] });
     }
     let metas = vec![w(pool), ws(payer), r(mkt), r(dex), r(mint), r(a(CORE)), r(Address::default())];
@@ -346,9 +346,9 @@ fn gen_init(rng: &mut Rng, id: usize) -> Vector {
     Vector { id, label, accs, metas, data, slot: rng.range(2_000_000, 50_000_000), muts: vec![] }
 }
 
-/// Vault: объяснённые отличия от модели toly. Модель toly (perc.Vault.Module) портирована с
-/// percolator-lean f216be7 (18.12), vault.rt с percolator-lean 2899161 (20.12): между ними Lean сам
-/// поменял эти проверки. Каждое условие точное: A упал ровно на проверке, которой в модели нет.
+/// Vault: explained differences from toly's model. toly's model (perc.Vault.Module) was ported from
+/// percolator-lean f216be7 (Dec 18), vault.rt from percolator-lean 2899161 (Dec 20): Lean itself changed
+/// these checks in between. Each condition is exact: A failed exactly on a check the model does not have.
 fn vault_known(v: &Vector, oa: &Out) -> Option<String> {
     let op = v.op()?;
     let st = &oa.status;
@@ -356,17 +356,17 @@ fn vault_known(v: &Vector, oa: &Out) -> Option<String> {
     let len_of = |i: usize| v.metas.get(i).and_then(|m| v.accs.iter().find(|x| x.key == m.pubkey)).map_or(0, |x| x.data.len());
     let nmin = if op == 5 { 5 } else { 3 };
     if (op == 5 || op == 6) && v.metas.len() >= nmin && !v.metas[0].is_writable && v.metas[0].pubkey != v.metas[1].pubkey && is(InstructionError::InvalidAccountData) {
-        return Some(format!("Vault op {op}: writable(vault) проверяется сразу после alias (Lean e37bfd9, Query.Update2), в модели toly (f216be7) позже"));
+        return Some(format!("Vault op {op}: writable(vault) is checked right after alias (Lean e37bfd9, Query.Update2), later in toly's model (f216be7)"));
     }
     if op == 9 && is(InstructionError::Custom(109)) && v.metas.len() > 11
         && (11..v.metas.len()).any(|i| v.metas[..i].iter().any(|m| m.pubkey == v.metas[i].pubkey)) {
-        return Some("Vault op 9: хвостовой аккаунт рынка дублирует более ранний, 109: Lean appendTrailReadonlyLoop делает requireNonDup (и в f216be7, и в 2899161), в модели toly хвост берётся из env.trail без этой проверки (пропуск модели)".into());
+        return Some("Vault op 9: a trailing market account duplicates an earlier one, 109: Lean appendTrailReadonlyLoop does requireNonDup (in both f216be7 and 2899161), toly's model takes the trail from env.trail without this check (model gap)".into());
     }
     if op == 5 && v.data.len() < 9 && v.metas.len() >= 5 && is(InstructionError::Custom(109)) {
-        return Some("Vault op 5: дубликаты аккаунтов раньше длины данных (Lean e37bfd9 Update2), в модели toly (f216be7) длина данных первой".into());
+        return Some("Vault op 5: account duplicates before the data length (Lean e37bfd9 Update2), data length first in toly's model (f216be7)".into());
     }
     if op == 9 && is(InstructionError::InvalidAccountData) && v.metas.len() >= 11 && (len_of(4) != 136 || len_of(5) != 976) {
-        return Some("Vault op 9: точные размеры Dex (136) и портфеля (976), InvalidAccountData (Lean 38314b3 «Guard short-account reads»); в модели toly (f216be7) их нет, короткий аккаунт = AccountDataTooSmall".into());
+        return Some("Vault op 9: exact Dex (136) and portfolio (976) sizes, InvalidAccountData (Lean 38314b3 \"Guard short-account reads\"); absent in toly's model (f216be7), a short account = AccountDataTooSmall".into());
     }
     if op == 9 && v.metas.len() >= 11 && matches!(st, Status::IxErr(_, InstructionError::PrivilegeEscalation) | Status::IxErr(_, InstructionError::ProgramFailedToComplete)) {
         let vk = v.metas[0].pubkey;
@@ -374,13 +374,13 @@ fn vault_known(v: &Vector, oa: &Out) -> Option<String> {
         let pda_ok = bump.map_or(false, |b| Address::create_program_address(&[b"pvlt", vk.as_ref(), &[b]], &a(INS)).map_or(false, |x| x == v.metas[6].pubkey));
         let w_bad = [3usize, 4, 5, 8].iter().any(|&i| !v.metas[i].is_writable);
         if !pda_ok || w_bad {
-            return Some(format!("Vault op 9: рантайм отклоняет CPI в Core op 7 ({}): аккаунт CPI не writable или vaultAuthPda не PDA [\"pvlt\", vault, bump]; svm.Cpi.invoke в модели привилегии не проверяет", status_str(st)));
+            return Some(format!("Vault op 9: the runtime rejects the CPI into Core op 7 ({}): a CPI account not writable or vaultAuthPda not the PDA [\"pvlt\", vault, bump]; svm.Cpi.invoke in the model does not check privileges", status_str(st)));
         }
     }
     None
 }
 
-/// Withdraw: сиды PDA из данных пула (как их берёт программа) не дают ключ аккаунта 0
+/// Withdraw: PDA seeds from the pool data (as the program takes them) do not give the key of account 0
 fn pool_seeds_bad(v: &Vector) -> bool {
     let Some(pk) = v.metas.first().map(|m| m.pubkey) else { return false };
     let Some(pool) = v.accs.iter().find(|x| x.key == pk) else { return true };
@@ -406,7 +406,7 @@ fn mutate(rng: &mut Rng, v: &mut Vector) {
         if v.metas.is_empty() && matches!(kind, 5 | 6 | 7 | 14) { continue; }
         let m = match kind {
             0..=4 => {
-                // поле аккаунта
+                // account field
                 let names: Vec<&'static str> = v.accs.iter().filter(|x| !x.data.is_empty()).map(|x| x.name).collect();
                 if names.is_empty() { continue; }
                 let name = names[rng.below(names.len() as u64) as usize];
@@ -427,13 +427,13 @@ fn mutate(rng: &mut Rng, v: &mut Vector) {
                 format!("{name}[{o}..{}]", o + wd)
             }
             5 => {
-                // флаг signer / writable (кроме программ)
+                // signer / writable flag (except programs)
                 let i = rng.below(v.metas.len() as u64) as usize;
                 if is_prog(&v.metas[i].pubkey) { continue; }
                 if rng.chance(0.5) { v.metas[i].is_signer ^= true; format!("meta{i}.signer") } else { v.metas[i].is_writable ^= true; format!("meta{i}.writable") }
             }
             6 => {
-                // дубликат: аккаунт i заменить ключом аккаунта j
+                // duplicate: replace account i with the key of account j
                 if v.metas.len() < 2 { continue; }
                 let i = rng.below(v.metas.len() as u64) as usize;
                 let j = rng.below(v.metas.len() as u64) as usize;
@@ -452,7 +452,7 @@ fn mutate(rng: &mut Rng, v: &mut Vector) {
                 "extra account".into()
             }
             9 => {
-                // данные инструкции: длина
+                // instruction data: length
                 let n = rng.below(28) as usize;
                 v.data.resize(n, rng.next() as u8);
                 format!("ixlen={n}")
@@ -461,7 +461,7 @@ fn mutate(rng: &mut Rng, v: &mut Vector) {
                 if v.data.len() >= 9 { let x = rng.val(); v.data[1..9].copy_from_slice(&x.to_le_bytes()); "amount".into() } else { continue; }
             }
             11 => {
-                // владелец / размер / лампорты аккаунта
+                // account owner / size / lamports
                 let i = rng.below(v.accs.len() as u64) as usize;
                 let acc = &mut v.accs[i];
                 match rng.below(3) {
@@ -481,14 +481,14 @@ fn mutate(rng: &mut Rng, v: &mut Vector) {
                 format!("slot={}", v.slot)
             }
             13 => {
-                // программа токенов
+                // token program
                 if v.metas.len() > 8 && v.data.first().map_or(false, |o| *o == 1 || *o == 2) {
                     v.metas[8].pubkey = if rng.chance(0.6) { a(TOKEN22) } else { rng.key() };
                     "tokProg".into()
                 } else { continue; }
             }
             _ => {
-                // ключ заменить новым (аккаунта нет)
+                // replace a key with a new one (no such account)
                 let i = rng.below(v.metas.len().max(1) as u64) as usize;
                 if i >= v.metas.len() || is_prog(&v.metas[i].pubkey) { continue; }
                 v.metas[i].pubkey = rng.key();
@@ -499,7 +499,7 @@ fn mutate(rng: &mut Rng, v: &mut Vector) {
     }
 }
 
-// ---------------------------------------------------------------- Vault (ops 5, 6, 9): только против модели
+// ---------------------------------------------------------------- Vault (ops 5, 6, 9): against the model only
 const MAGIC_PVAULT: u32 = 0x544C5650;
 const MAGIC_PVREC: u32 = 0x524C5650;
 const MAGIC_PFL: u32 = 0x4F4C4650;
@@ -632,13 +632,13 @@ fn gen(rng: &mut Rng, id: usize) -> Vector {
     v
 }
 
-// ---------------------------------------------------------------- прогон в LiteSVM
+// ---------------------------------------------------------------- LiteSVM run
 #[derive(Clone, Debug, PartialEq)]
 enum Status { Ok, IxErr(u8, InstructionError), Rent(Address), Other(String) }
 
 struct Out {
     status: Status,
-    /// ключи инструкции без исполняемых (по порядку, без повторов) и их состояние после
+    /// instruction keys without executables (in order, no repeats) and their state after
     keys: Vec<Address>,
     post: Vec<Option<Account>>,
     pre: Vec<Option<Account>>,
@@ -684,7 +684,7 @@ fn run_svm(ins_so: &[u8], echo_so: &[u8], v: &Vector) -> Out {
     Out { status, keys, post, pre, logs }
 }
 
-// ---------------------------------------------------------------- числа в кодировке модели
+// ---------------------------------------------------------------- numbers in the model's encoding
 fn le_decimal(bytes: &[u8]) -> String {
     let mut digits = vec![0u32];
     for &b in bytes.iter().rev() {
@@ -706,7 +706,7 @@ fn le_decimal(bytes: &[u8]) -> String {
 fn kn(k: &Address) -> String { le_decimal(k.as_ref()) }
 fn ck(data: &[u8]) -> u64 { data.iter().fold(0u64, |h, &b| ((h as u128 * 257 + b as u128 + 1) % P61 as u128) as u64) }
 
-/// InstructionError в кодировке svm.Runtime.Err (как svm-antt tools/difftest)
+/// InstructionError in the svm.Runtime.Err encoding (as in svm-antt tools/difftest)
 fn ie_code(e: &InstructionError) -> String {
     const ORDER: [&str; 55] = [
         "GenericError", "InvalidArgument", "InvalidInstructionData", "InvalidAccountData", "AccountDataTooSmall", "InsufficientFunds",
@@ -766,14 +766,14 @@ fn status_str(s: &Status) -> String {
     }
 }
 
-// ---------------------------------------------------------------- термы модели
+// ---------------------------------------------------------------- model terms
 fn list(xs: impl IntoIterator<Item = String>) -> String {
     let v: Vec<String> = xs.into_iter().collect();
     if v.is_empty() { "[]".into() } else { format!("[ {} ]", v.join(", ")) }
 }
 
 fn model_term(v: &Vector, o: &Out, i: usize, lpb: u64, h: &str, out: &mut String) {
-    // db: ключи инструкции в состоянии ДО (исполняемые аккаунты не нужны модели: их байты никто не читает)
+    // db: instruction keys in the BEFORE state (the model needs no executable accounts: nobody reads their bytes)
     let mut db = "(λ (k : ℕ). empty)".to_string();
     for (k, acc) in o.keys.iter().zip(o.pre.iter()) {
         if let Some(acc) = acc {
@@ -810,7 +810,7 @@ fn model_term(v: &Vector, o: &Out, i: usize, lpb: u64, h: &str, out: &mut String
     .unwrap();
 }
 
-const HEADER: &str = "-- СГЕНЕРИРОВАНО app/tests/harness/src/bin/difftest.rs: векторы дифф-теста как входы модели toly.
+const HEADER: &str = "-- GENERATED by tests/harness/src/bin/difftest.rs: diff-test vectors as inputs to toly's model.
 from Prim.Native.Nat use ℕ
 from std.Bool use true, false
 from std.List use List, [], ◌∷◌
@@ -857,24 +857,24 @@ fn main() {
     let antt = std::fs::canonicalize(&antt).expect("antt");
     let model = std::fs::canonicalize(&model).expect("model dir");
     let ins_so = std::fs::read(&ins).expect("ins.so");
-    // Vault: ELF toly для Vault нет; столбец A=B тогда = повторный прогон A (детерминизм), не эталон
+    // Vault: toly has no ELF for the Vault; the A=B column is then a repeat run of A (determinism), not a reference
     if vault { elf = ins.clone(); }
     let elf_so = std::fs::read(&elf).expect("insFull.so");
     let handler = if vault { "vaultH" } else { "insH" };
     let echo_so = std::fs::read(&echo).expect("core_echo.so");
     let lpb = LiteSVM::new().minimum_balance_for_rent_exemption(0) / 128;
-    assert_eq!(lpb, LPB, "рента LiteSVM изменилась");
+    assert_eq!(lpb, LPB, "LiteSVM rent changed");
     println!("# difftest: n={n} seed={seed} lamports_per_byte={lpb}");
-    println!("# A = {} (sha256 в research/data/difftest.log шапке), B = {}, coreEcho = {}", ins.display(), elf.display(), echo.display());
+    println!("# A = {} (sha256 in the results/logs/difftest.log header), B = {}, coreEcho = {}", ins.display(), elf.display(), echo.display());
 
     let mut rng = Rng(seed);
-    if vault { println!("# режим Vault: A = vault.so против модели perc.Vault.Module (B = повтор A, ELF toly для Vault нет)"); }
+    if vault { println!("# Vault mode: A = vault.so vs model perc.Vault.Module (B = repeat of A, no toly ELF for the Vault)"); }
     let vecs: Vec<Vector> = (0..n).map(|i| if vault { gen_vault_any(&mut rng, i) } else { gen(&mut rng, i) }).collect();
     let t0 = std::time::Instant::now();
     let outs: Vec<(Out, Out)> = vecs.iter().map(|v| (run_svm(&ins_so, &echo_so, v), run_svm(&elf_so, &echo_so, v))).collect();
-    println!("# LiteSVM: {} прогонов за {:.1} с", 2 * n, t0.elapsed().as_secs_f64());
+    println!("# LiteSVM: {} runs in {:.1} s", 2 * n, t0.elapsed().as_secs_f64());
 
-    // ---- модель: файлы по `chunk` векторов, `antt nf` параллельно
+    // ---- model: files of `chunk` vectors, `antt nf` in parallel
     let gen_dir = model.join("src/Gen");
     let _ = std::fs::remove_dir_all(&gen_dir);
     std::fs::create_dir_all(&gen_dir).unwrap();
@@ -910,7 +910,7 @@ fn main() {
         }));
     }
     for h in hs { h.join().unwrap(); }
-    println!("# модель: {} векторов в {} файлах, antt nf за {:.1} с", midx.len(), chunks.len(), t1.elapsed().as_secs_f64());
+    println!("# model: {} vectors in {} files, antt nf in {:.1} s", midx.len(), chunks.len(), t1.elapsed().as_secs_f64());
     let mut mrep: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut model_fail = 0;
     for (c, r) in results.lock().unwrap().iter() {
@@ -927,7 +927,7 @@ fn main() {
         }
     }
 
-    // ---- сравнение
+    // ---- comparison
     #[derive(Default)]
     struct Cnt { n: usize, am: usize, am_known: usize, am_bad: usize, ab: usize, ab_known: usize, ab_bad: usize, ok: usize, model: usize }
     let mut cnt: BTreeMap<String, Cnt> = BTreeMap::new();
@@ -943,12 +943,12 @@ fn main() {
         *outcomes.entry((v.label.clone(), status_str(&oa.status))).or_default() += 1;
         let tok22 = v.metas.get(8).map_or(false, |m| m.pubkey == a(TOKEN22)) && matches!(v.op(), Some(1) | Some(2));
         let a_is_120 = oa.status == Status::IxErr(0, InstructionError::Custom(120));
-        // A против B
+        // A vs B
         let same_state = oa.keys == ob.keys && oa.post.iter().zip(ob.post.iter()).all(|(x, y)| x == y);
         let ab_same = oa.status == ob.status && same_state && oa.logs == ob.logs;
         if ab_same { c.ab += 1; } else if tok22 && a_is_120 {
             c.ab_known += 1;
-            *known_lines.entry("A/B: Token-2022 отклоняется кодом 120 (решение владельца, ELF toly принимает)".into()).or_default() += 1;
+            *known_lines.entry("A/B: Token-2022 rejected with code 120 (deliberate, toly's ELF accepts it)".into()).or_default() += 1;
         } else {
             c.ab_bad += 1;
             bad_lines.push(format!(
@@ -956,7 +956,7 @@ fn main() {
                 v.label, v.muts, status_str(&oa.status), status_str(&ob.status), same_state, oa.logs == ob.logs, oa.logs, ob.logs
             ));
         }
-        // A против M
+        // A vs M
         if v.model_ok() {
             if let Some(m) = mrep.get(&i) {
                 c.model += 1;
@@ -966,11 +966,11 @@ fn main() {
                 if rb == *m { bm_same += 1; }
                 if ra == *m { c.am += 1; } else if tok22 && a_is_120 {
                     c.am_known += 1;
-                    *known_lines.entry("A/M: Token-2022 отклоняется кодом 120 (решение владельца, модель toly принимает)".into()).or_default() += 1;
+                    *known_lines.entry("A/M: Token-2022 rejected with code 120 (deliberate, toly's model accepts it)".into()).or_default() += 1;
                 } else if rb == ra && v.op() == Some(2) && pool_seeds_bad(v)
                     && matches!(oa.status, Status::IxErr(_, InstructionError::PrivilegeEscalation) | Status::IxErr(_, InstructionError::ProgramFailedToComplete)) {
                     c.am_known += 1;
-                    *known_lines.entry(format!("A/M: Withdraw с выплатой, сиды пула (kind, mkt, cooldown, delay, bump из данных пула) не дают ключ пула: рантайм отклоняет подпись PDA в CPI ({}); svm.Cpi.invoke в модели подписи не проверяет; ELF toly ведёт себя как A", status_str(&oa.status))).or_default() += 1;
+                    *known_lines.entry(format!("A/M: Withdraw with payout, pool seeds (kind, mkt, cooldown, delay, bump from the pool data) do not give the pool key: the runtime rejects the PDA signature in the CPI ({}); svm.Cpi.invoke in the model does not check signatures; toly's ELF behaves like A", status_str(&oa.status))).or_default() += 1;
                 } else if let Some(k) = if vault { vault_known(v, oa) } else { None } {
                     c.am_known += 1;
                     *known_lines.entry(format!("A/M: {k}")).or_default() += 1;
@@ -981,23 +981,23 @@ fn main() {
             }
         }
     }
-    println!("\n# по операциям: векторов | успешных у A | A=B (+известных) / расх. | в модели | A=M (+известных) / расх.");
+    println!("\n# per operation: vectors | ok at A | A=B (+known) / mism. | in model | A=M (+known) / mism.");
     let mut tot = Cnt::default();
     for (l, c) in &cnt {
         println!("{l:5} {:6} | ok {:5} | A=B {:6} (+{}) / {} | M {:6} | A=M {:6} (+{}) / {}", c.n, c.ok, c.ab, c.ab_known, c.ab_bad, c.model, c.am, c.am_known, c.am_bad);
         tot.n += c.n; tot.ok += c.ok; tot.ab += c.ab; tot.ab_known += c.ab_known; tot.ab_bad += c.ab_bad; tot.model += c.model; tot.am += c.am; tot.am_known += c.am_known; tot.am_bad += c.am_bad;
     }
-    println!("ВСЕГО {:6} | ok {:5} | A=B {:6} (+{}) / {} | M {:6} | A=M {:6} (+{}) / {}", tot.n, tot.ok, tot.ab, tot.ab_known, tot.ab_bad, tot.model, tot.am, tot.am_known, tot.am_bad);
-    println!("# для справки: ELF toly против модели toly совпал на {bm_same} из {bm_n}");
-    println!("\n# известные отличия (объяснены, не ошибки):");
+    println!("TOTAL {:6} | ok {:5} | A=B {:6} (+{}) / {} | M {:6} | A=M {:6} (+{}) / {}", tot.n, tot.ok, tot.ab, tot.ab_known, tot.ab_bad, tot.model, tot.am, tot.am_known, tot.am_bad);
+    println!("# for reference: toly's ELF vs toly's model agreed on {bm_same} of {bm_n}");
+    println!("\n# known differences (explained, not bugs):");
     for (k, n) in &known_lines { println!("  {n:6}  {k}"); }
-    println!("\n# исходы у A (покрытие): операция, исход, число");
+    println!("\n# outcomes at A (coverage): operation, outcome, count");
     for ((l, s), n) in &outcomes { println!("  {l:5} {s:40} {n}"); }
-    println!("\n# расхождения: {}", bad_lines.len());
+    println!("\n# mismatches: {}", bad_lines.len());
     for b in &bad_lines { println!("{b}"); }
-    if model_fail > 0 { println!("# ОШИБКИ МОДЕЛИ: {model_fail} файлов"); }
+    if model_fail > 0 { println!("# MODEL ERRORS: {model_fail} files"); }
     if !keep { let _ = std::fs::remove_dir_all(&gen_dir); let _ = std::fs::write(model.join("src/Gen.antt"), ""); }
     let ok = tot.ab_bad == 0 && tot.am_bad == 0 && model_fail == 0;
-    println!("\nИТОГ: {} векторов, A/B расхождений {}, A/M расхождений {} (сверено с моделью {}), {}", n, tot.ab_bad, tot.am_bad, tot.model, if ok { "0 расхождений" } else { "ЕСТЬ РАСХОЖДЕНИЯ" });
+    println!("\nTOTAL: {} vectors, A/B mismatches {}, A/M mismatches {} (compared with the model {}), {}", n, tot.ab_bad, tot.am_bad, tot.model, if ok { "0 mismatches" } else { "MISMATCHES FOUND" });
     if !ok { std::process::exit(1); }
 }

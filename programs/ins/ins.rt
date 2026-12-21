@@ -1,30 +1,30 @@
 #![dialect(Rust)]
-//! Percolator InsuranceModule на rattlec (кандидат этапа 1).
+//! Percolator InsuranceModule in rattlec.
 //!
-//! Порт `percolator-lean` `Percolator/InsuranceModule.lean` (lean-svm a35d0e9) и модели toly
-//! `perc.Ins.Module` / `perc.Prog.Ins`: номера операций, порядок аккаунтов, смещения байт,
-//! коды ошибок, порядок проверок (первая упавшая проверка даёт код) и события `sol_log_64_`
-//! перенесены построчно. Сверка: фикстуры toly байт в байт (tests/fixture-replay).
+//! Port of `percolator-lean` `Percolator/InsuranceModule.lean` (lean-svm a35d0e9) and toly's model
+//! `perc.Ins.Module` / `perc.Prog.Ins`: operation numbers, account order, byte offsets,
+//! error codes, check order (the first failing check gives the code) and `sol_log_64_` events
+//! are carried over line by line. Checked against toly's fixtures byte for byte (tests/fixtures).
 //!
 //!   op 0 InitPool        [pool W, payer W S, mkt, dex, quoteMint, percProg, sysProg]
 //!                        data [0, bump u8, cooldown u64, rentLamports u64 (, delay u64 (, kind u8))]
 //!   op 1 Deposit         [pool W, receipt W, owner S, dex W, mkt W, srcTok W, mint, vaultPda W, tokProg, percProg]
-//!                        data [1, amount u64 (, minShares u64)]   CPI: Core op 8/24, подпись owner пробрасывается
-//!   op 2 Withdraw        те же 10 аккаунтов (5 = destTok)  data [2, burn u64 (, minPayout u64)]
-//!                        CPI: Core op 9/25, подпись PDA пула (invoke_signed)
+//!                        data [1, amount u64 (, minShares u64)]   CPI: Core op 8/24, owner's signature passed through
+//!   op 2 Withdraw        the same 10 accounts (5 = destTok)  data [2, burn u64 (, minPayout u64)]
+//!                        CPI: Core op 9/25, signed by the pool PDA (invoke_signed)
 //!   op 3 CloseReceipt    [receipt W, owner W S]               data [3]
 //!   op 4 RequestWithdraw [pool, receipt W, owner S, mkt]      data [4, shares u64]
 //!   op 5 CancelWithdraw  [receipt W, owner S]                 data [5]
 //!
-//! События (как в Lean, `log64 tag a b c d`):
+//! Events (as in Lean, `log64 tag a b c d`):
 //!   51 InitPool (cooldown, bump, delay, 0)        52 Deposit (amount, minted, newTotalShares, nav)
 //!   53 Withdraw (burn, payout, newTotalShares, cash) 54 Close (refundLamports, 0, 0, 0)
 //!   55 Request (shares, unlockSlot, exitCap, slot) 56 Cancel (slot, 0, 0, 0)
 //!
-//! Токен-программа: SPL Token или Token-2022, как в Lean (`checkTokenOr2022ProgWithErr`); любая
-//! другая отклоняется кодом 120 (invalidTokenProg). До Rattlecolator 1/4 Token-2022 отклонялся.
+//! Token program: SPL Token or Token-2022, as in Lean (`checkTokenOr2022ProgWithErr`); any
+//! other is rejected with code 120 (invalidTokenProg).
 //!
-//! Контракты (requires/ensures) здесь не написаны и прувером Rattle не проверялись.
+//! Contracts (requires/ensures) are not written here and were not checked by the Rattle prover.
 
 use sol::*;
 
@@ -75,7 +75,7 @@ const EVT_INS_CLOSE: u64 = 54;
 const EVT_INS_REQ_WITHDRAW: u64 = 55;
 const EVT_INS_CANCEL_WITHDRAW: u64 = 56;
 
-// Смещения полей пула, нужные как адреса (сиды PDA берут указатели на байты пула).
+// Pool field offsets needed as addresses (PDA seeds take pointers into the pool bytes).
 const P_BUMP: u64 = 4;
 const P_COOLDOWN: u64 = 8;
 const P_DELAY: u64 = 152;
@@ -88,15 +88,15 @@ fn token_2022_id() -> u64 {
     b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc".as_ptr()
 }
 
-// SPL Token или Token-2022, как в Lean (checkTokenOr2022ProgWithErr). Монеты pump.fun после
-// create_v2 выпускаются в Token-2022, а залог мемкоин-рынка = сам токен (ТЗ Rattlecolator).
+// SPL Token or Token-2022, as in Lean (checkTokenOr2022ProgWithErr). pump.fun coins after
+// create_v2 are Token-2022 mints, and a memecoin market's collateral is the token itself.
 fn tok_prog_ok(k: u64) -> bool { key_eq(k, token_program_id()) || key_eq(k, token_2022_id()) }
 
-// peekPoolKind: байт 5 первого аккаунта, если он есть (иначе 0). Каждый обработчик заново
-// проверяет пул (checkInsPool), так что подделанный байт ведёт только в путь, который упадёт.
+// peekPoolKind: byte 5 of the first account if present (else 0). Every handler checks the
+// pool again (checkInsPool), so a forged byte only leads into a path that fails.
 fn peek_pool_kind(n: u64) -> u64 { if n >= 1 && dlen(0) > 5 { load_u8(dat(0) + 5) as u64 } else { 0 } }
 
-// poolCashOff: insurance (вид 0) или buffer (вид 1)
+// poolCashOff: insurance (kind 0) or buffer (kind 1)
 fn pool_cash(k: u64, m: &Market) -> u64 { if k == 0 { m.insurance } else { m.buffer } }
 
 // checkInsPool
@@ -107,7 +107,7 @@ fn check_ins_pool(p: u64) -> u64 {
     0
 }
 
-// квитанция r: владелец программа, размер, магия, привязка к пулу p и владельцу o
+// receipt r: owned by the program, size, magic, bound to pool p and owner o
 fn check_receipt(r: u64, p: u64, o: u64) -> u64 {
     if !key_eq(owner(r), prog_key()) { return E_OWNER; }
     if dlen(r) != REC_SIZE { return E_ACCDATA; }
@@ -118,25 +118,25 @@ fn check_receipt(r: u64, p: u64, o: u64) -> u64 {
     0
 }
 
-// живой рынок Core того же экземпляра, что пул (owner, размер, магия, marketId)
+// live Core market of the same instance as the pool (owner, size, magic, marketId)
 fn live_mkt(m: u64, perc: u64, pool: &InsPool) -> bool {
     if !(key_eq(owner(m), perc) && dlen(m) >= MKT_SIZE) { return false; }
     let mk = Market::at(dat(m));
     mk.magic == MAGIC_MARKET && mk.market_id == pool.market_id
 }
 
-// requestNav / depositNav без проверки фронтирования: I + F с насыщением или B
+// requestNav / depositNav without the fronting check: saturating I + F, or B
 fn nav_of(k: u64, m: &Market) -> u64 { if k == 0 { sat_add(m.insurance, m.ins_fronted) } else { m.buffer } }
 
-// depositMintShares для totSh > 0: точное floor(amount * totSh / nav), а при I + F >= 2^64
-// цена по halfDen = (I >> 1) + (F >> 1) + ((I & 1) | (F & 1)) и amount >> 1.
-// true: считаем по половинам (страховой пул и I + F переполняет u64)
+// depositMintShares for totSh > 0: exact floor(amount * totSh / nav), and when I + F >= 2^64
+// the price uses halfDen = (I >> 1) + (F >> 1) + ((I & 1) | (F & 1)) and amount >> 1.
+// true: compute on halves (insurance pool and I + F overflows u64)
 fn mint_by_halves(k: u64, m: &Market) -> bool { k == 0 && m.insurance > u64::MAX - m.ins_fronted }
 fn half_den(m: &Market) -> u64 {
     (m.insurance >> 1) + (m.ins_fronted >> 1) + ((m.insurance & 1) | (m.ins_fronted & 1))
 }
 
-// CPI в Core: [op u8, amount u64] на 7 аккаунтов [dex W, mkt W, auth S, tok W, mint, vault W, tokProg]
+// CPI into Core: [op u8, amount u64] over 7 accounts [dex W, mkt W, auth S, tok W, mint, vault W, tokProg]
 fn core_cpi(op: u64, amt: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, n_seeds: u64) -> u64 {
     store_u8(CPI_DATA, op as u8);
     store_u64(CPI_DATA + 1, amt);
@@ -158,7 +158,7 @@ fn core_cpi(op: u64, amt: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g
     cpi_call(key(9), 7, 9, 8, n_seeds)
 }
 
-// writeInsPoolPdaSeedsD: ["ins_pool"|"buf_pool", mkt, cooldown_le (, delay_le), bump]; число сидов
+// writeInsPoolPdaSeedsD: ["ins_pool"|"buf_pool", mkt, cooldown_le (, delay_le), bump]; number of seeds
 fn pool_seeds(kind: u64, mkt_key: u64, cooldown_at: u64, delay_at: u64, delay: u64, bump_at: u64) -> u64 {
     if kind == 0 { cpi_seed(0, "ins_pool".as_ptr(), 8); } else { cpi_seed(0, "buf_pool".as_ptr(), 8); }
     cpi_seed(1, mkt_key, 32);
@@ -182,7 +182,7 @@ fn init_pool(n: u64) -> u64 {
     if !signer(1) { return E_SIG; }
     if !writable(0) { return E_ACCDATA; }
     if !writable(1) { return E_ACCDATA; }
-    // checkSystemProg: все 32 байта ключа нулевые, иначе IncorrectProgramId
+    // checkSystemProg: all 32 key bytes are zero, else IncorrectProgramId
     if !key_eq(key(6), zero_key()) { return E_INCORRECT_PROGRAM; }
     if signer(0) { return E_PARAMS; }
 
@@ -196,11 +196,11 @@ fn init_pool(n: u64) -> u64 {
     if delay > MAX_WITHDRAW_DELAY_SLOTS { return E_PARAMS; }
     if rent < MIN_POOL_RENT { return E_PARAMS; }
 
-    // пул: несозданный 0-байтный аккаунт системной программы
+    // pool: a not-yet-created 0-byte account of the system program
     if !key_eq(owner(0), key(6)) { return E_INITED; }
     if dlen(0) != 0 { return E_INITED; }
 
-    // настоящий Market Core (владелец percProg) и mkt.insuranceAuth|bufferAuth == pool
+    // a real Core Market (owner percProg) and mkt.insuranceAuth|bufferAuth == pool
     if !key_eq(owner(2), key(5)) { return E_OWNER; }
     if dlen(2) < MKT_SIZE { return E_ACCDATA; }
     if magic_of(2) != MAGIC_MARKET { return E_MAGIC; }
@@ -216,8 +216,8 @@ fn init_pool(n: u64) -> u64 {
     let d = Dex::at(dat(3));
     if !key_eq(d.quote_mint.as_ptr(), key(4)) { return E_MINTMM; }
 
-    // создать PDA пула: Transfer (добор ренты) + Allocate и Assign с подписью сидами пула.
-    // Вместе с !isSigner(pool) рантайм сам проверяет точный вывод PDA.
+    // create the pool PDA: Transfer (rent top-up) + Allocate and Assign signed with the pool seeds.
+    // Together with !isSigner(pool) the runtime itself checks the exact PDA derivation.
     let cur = lam(0);
     if cur < rent {
         let r = system::transfer(hdr(1), hdr(0), hdr(6), rent - cur, 0);
@@ -281,7 +281,7 @@ fn deposit(n: u64) -> u64 {
     if p.market_id != m.market_id { return E_MARKETMM; }
     if m.status != STATUS_ACTIVE { return E_STATUS; }
 
-    // depositNav: живой I + F до CPI и инвариант maxFrontBps
+    // depositNav: live I + F before the CPI and the maxFrontBps invariant
     let nav = nav_of(k, m);
     if k == 0 {
         let bps = m.max_front_bps as u64;
@@ -292,7 +292,7 @@ fn deposit(n: u64) -> u64 {
     if !key_eq(owner(1), prog_key()) { return E_OWNER; }
     if dlen(1) != REC_SIZE { return E_ACCDATA; }
 
-    // доли считаются (и проверяются на minShares) до любой записи
+    // shares are computed (and checked against minShares) before any write
     let tot = p.total_shares;
     let mut minted: u64 = 0;
     let mut new_tot: u64 = 0;
@@ -317,7 +317,7 @@ fn deposit(n: u64) -> u64 {
     }
     if minted < min_shares { return E_MINSHARES; }
 
-    // квитанция: свежая (магия 0, нужна подпись) или существующая этого пула и владельца
+    // receipt: fresh (magic 0, signature required) or an existing one of this pool and owner
     let rc = InsReceipt::at(dat(1));
     if rc.magic == 0 {
         if !signer(1) { return E_SIG; }
@@ -343,7 +343,7 @@ fn deposit(n: u64) -> u64 {
     rc.start_slot = slot;
     rc.min_shares = if old_sh == 0 { new_sh } else if old_min <= new_sh { old_min } else { new_sh };
 
-    // CPI в Core op 8 / op 24, подпись owner пробрасывается
+    // CPI into Core op 8 / op 24, owner's signature passed through
     let op = if k == 0 { 8 } else { 24 };
     let r = core_cpi(op, amount, 3, 4, 2, 5, 6, 7, 8, 0);
     if r != 0 { return r; }
@@ -424,7 +424,7 @@ fn withdraw(n: u64) -> u64 {
         if !tok_prog_ok(key(8)) { return E_TOKPROG; }
     }
 
-    // записи: пул, затем квитанция
+    // writes: pool, then receipt
     p.total_shares = new_tot;
     rc.shares = new_rec;
     rc.min_shares = new_min;
@@ -433,7 +433,7 @@ fn withdraw(n: u64) -> u64 {
     rc.withdraw_unlock_slot = new_unlock;
     rc.exit_cap_payout = new_cap;
 
-    // withdrawAfter: CPI в Core op 9 / op 25 с подписью PDA пула (сиды из байт пула)
+    // withdrawAfter: CPI into Core op 9 / op 25 signed by the pool PDA (seeds from the pool bytes)
     if payout > 0 {
         let ns = pool_seeds(k, key(4), dat(0) + P_COOLDOWN, dat(0) + P_DELAY, delay, dat(0) + P_BUMP);
         let op = if k == 0 { 9 } else { 25 };
@@ -460,7 +460,7 @@ fn close_receipt(n: u64) -> u64 {
     let rc = InsReceipt::at(dat(0));
     if !key_eq(rc.owner.as_ptr(), key(1)) { return E_OWNERMM; }
     if rc.shares != 0 { return E_SHARES; }
-    // Query.Close.run: перевод всей ренты владельцу
+    // Query.Close.run: transfer all the rent to the owner
     let refund = lam(0);
     let dst = lam(1);
     if dst > u64::MAX - refund { return E_OVERFLOW; }
@@ -515,7 +515,7 @@ fn request_withdraw(n: u64) -> u64 {
 
 // ---------------------------------------------------------------- Op 5 CancelWithdraw (cancelAction)
 fn cancel_withdraw(n: u64) -> u64 {
-    // RecordAction.runEntry: parseStrict2, затем signedRecord
+    // RecordAction.runEntry: parseStrict2, then signedRecord
     if n < 2 { return E_KEYS; }
     if !no_dups(2) { return E_ALIAS; }
     if !writable(0) { return E_ACCDATA; }

@@ -1,34 +1,34 @@
 #![dialect(Rust)]
-//! Core-заглушка, НЕ настоящий Core Percolator.
+//! Core stub, NOT the real Percolator Core (used by the tests only, never deployed to mainnet).
 //!
-//! Это маленькая программа на rattlec, чтобы страховой модуль (programs/ins) и Vault можно было
-//! гонять в devnet/localnet с настоящими SPL-токенами. Настоящий Core (`percolator-lean`
-//! `Percolator/Core/*`, около 3000 строк Lean: рынки, оракул, Trade, ликвидации, ADL, фандинг)
-//! здесь НЕ портирован. Раскладка аккаунтов Dex / Market / Portfolio совпадает с Lean байт в байт
-//! (programs/common/layout.rt), а операции, которые зовут модули, повторяют Lean
-//! (`Core/VaultOps.lean`, `Core/SimpleOps.lean`): те же аккаунты, проверки, коды ошибок и их порядок.
+//! A small rattlec program so that the insurance module (programs/ins) and the Vault can be
+//! exercised with real SPL tokens. The real Core is programs/core (port of `percolator-lean`
+//! `Percolator/Core/*`: markets, oracle, Trade, liquidations, ADL, funding); this stub has none of it.
+//! The Dex / Market / Portfolio account layout matches Lean byte for byte
+//! (programs/common/layout.rt), and the operations the modules call repeat Lean
+//! (`Core/VaultOps.lean`, `Core/SimpleOps.lean`): same accounts, checks, error codes and their order.
 //!
-//!   op 0  StubInitMarket (ТОЛЬКО заглушка, в Lean op 0 это InitDex, а рынок создаёт op 2)
+//!   op 0  StubInitMarket (stub ONLY; in Lean op 0 is InitDex and op 2 creates the market)
 //!         [payer W S, dex W, mkt W, mint, vault W, system, token, insAuth (, bufAuth)]
-//!         data [0, marketId u64, maxFrontBps u16]. dex (136) и mkt (464) заранее созданы клиентом
-//!         с владельцем = эта программа. Хранилище = токен-аккаунт по PDA ["dvlt", dex] (как в Lean),
-//!         владелец токенов он сам; создаётся здесь (System + InitializeAccount3).
+//!         data [0, marketId u64, maxFrontBps u16]. dex (136) and mkt (464) are pre-created by the client
+//!         and owned by this program. The vault is a token account at PDA ["dvlt", dex] (as in Lean),
+//!         owning its own tokens; created here (System + InitializeAccount3).
 //!   op 5  InitPortfolio      [dex, pfl W, owner S]                                   data [5]
 //!   op 6  DepositCollateral  [dex W, pfl W, owner S, ownerTok W, mint, vault W, tokProg] data [6, amount u64]
-//!   op 7  WithdrawCollateral [dex W, pfl W, owner S, destTok W, mint, vault W, tokProg, (рынки ног...)]
+//!   op 7  WithdrawCollateral [dex W, pfl W, owner S, destTok W, mint, vault W, tokProg, (leg markets...)]
 //!                                                                                    data [7, amount u64]
 //!   op 8  DepositInsurance   [dex W, mkt W, depositor S, srcTok W, mint, vault W, tokProg] data [8, amount u64]
 //!   op 9  WithdrawInsurance  [dex W, mkt W, insAuth S, destTok W, mint, vault W, tokProg]  data [9, amount u64]
-//!   op 24 DepositBuffer      как op 8, в m.buffer                                     data [24, amount u64]
-//!   op 25 WithdrawBuffer     как op 9, подпись bufferAuth                             data [25, amount u64]
+//!   op 24 DepositBuffer      like op 8, into m.buffer                                 data [24, amount u64]
+//!   op 25 WithdrawBuffer     like op 9, signed by bufferAuth                          data [25, amount u64]
 //!
-//! Упрощения заглушки (честно):
-//!   - нет Trade / оракула / ликвидаций, поэтому ноги портфеля здесь никогда не появляются;
-//!     op 7 переносит проверку свежести ног Lean (lastRefreshSlot, bankruptMark, lockedMm), но
-//!     сверку ноги с живым рынком (verifyLegMktFresh) не переносит: активная нога с позицией,
-//!     прошедшая первые проверки, отклоняется кодом 122 (stalePortfolioLeg);
-//!   - рынок и Dex создаёт op 0 заглушки, без InitDex / CreateMarket и их параметров риска;
-//!   - только классический SPL Token: Token-2022 отклоняется кодом 120 (Lean его допускает).
+//! Stub simplifications:
+//!   - no Trade / oracle / liquidations, so portfolio legs never appear here;
+//!     op 7 carries over Lean's leg freshness checks (lastRefreshSlot, bankruptMark, lockedMm), but
+//!     not the check of a leg against its live market (verifyLegMktFresh): an active leg with a position
+//!     that passes the first checks is rejected with code 122 (stalePortfolioLeg);
+//!   - the market and Dex are created by the stub's op 0, without InitDex / CreateMarket and their risk params;
+//!   - classic SPL Token only: Token-2022 is rejected with code 120 (Lean allows it).
 
 use sol::*;
 
@@ -55,7 +55,7 @@ fn token_program_id() -> u64 {
     b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9".as_ptr()
 }
 
-// checkOwnedMagic: владелец = программа, точная длина, магия
+// checkOwnedMagic: owner = program, exact length, magic
 fn check_owned_magic(i: u64, size: u64, magic: u32) -> u64 {
     if !key_eq(owner(i), prog_key()) { return E_OWNER; }
     if dlen(i) != size { return E_ACCDATA; }
@@ -63,9 +63,9 @@ fn check_owned_magic(i: u64, size: u64, magic: u32) -> u64 {
     0
 }
 
-// checkDexVaultAndMint (аккаунты 4 mint, 5 vault, 6 tokProg). Дубликаты уже отсечены разбором.
+// checkDexVaultAndMint (accounts 4 mint, 5 vault, 6 tokProg). Duplicates are already rejected by the parser.
 fn check_dex_vault_and_mint(d: &Dex) -> u64 {
-    if !key_eq(key(6), token_program_id()) { return E_TOKPROG; } // только SPL Token (Lean: ещё Token-2022)
+    if !key_eq(key(6), token_program_id()) { return E_TOKPROG; } // SPL Token only (Lean: also Token-2022)
     if !key_eq(key(4), d.quote_mint.as_ptr()) { return E_CORE_MINTMM; }
     if !key_eq(key(5), d.vault_pda.as_ptr()) { return E_CORE_VAULTMM; }
     if !key_eq(owner(4), key(6)) { return E_TOKPROG; }
@@ -73,7 +73,7 @@ fn check_dex_vault_and_mint(d: &Dex) -> u64 {
     0
 }
 
-// сиды PDA хранилища ["dvlt", dex, bump]; число сидов
+// seeds of the vault PDA ["dvlt", dex, bump]; number of seeds
 fn vault_seeds(d: &Dex) -> u64 {
     cpi_seed(0, "dvlt".as_ptr(), 4);
     cpi_seed(1, key(0), 32);
@@ -81,7 +81,7 @@ fn vault_seeds(d: &Dex) -> u64 {
     3
 }
 
-// VaultTransferAccs.unpack + общий префикс vault-операций: n >= 7, 7 без дубликатов, ix >= 9
+// VaultTransferAccs.unpack + common prefix of the vault operations: n >= 7, 7 without duplicates, ix >= 9
 fn transfer_prefix(n: u64) -> u64 {
     if n < 7 { return E_KEYS; }
     if !no_dups(7) { return E_ALIAS; }
@@ -89,7 +89,7 @@ fn transfer_prefix(n: u64) -> u64 {
     0
 }
 
-// ---------------------------------------------------------------- op 0 StubInitMarket (только заглушка)
+// ---------------------------------------------------------------- op 0 StubInitMarket (stub only)
 fn stub_init_market(n: u64) -> u64 {
     if n < 8 { return E_KEYS; }
     if !no_dups(n) { return E_ALIAS; }
@@ -100,7 +100,7 @@ fn stub_init_market(n: u64) -> u64 {
     if magic_of(1) != 0 || magic_of(2) != 0 { return E_INITED; }
     if token::require_classic(hdr(6)) != 0 { return E_TOKPROG; }
     if !key_eq(owner(3), key(6)) { return E_TOKPROG; }
-    // хранилище: PDA ["dvlt", dex], токен-аккаунт, владелец которого он сам
+    // vault: PDA ["dvlt", dex], a token account that owns itself
     cpi_seed(0, "dvlt".as_ptr(), 4);
     cpi_seed(1, key(1), 32);
     let ns = signer_for(2, prog_key(), key(4));
@@ -133,7 +133,7 @@ fn stub_init_market(n: u64) -> u64 {
     memcpy(m.dex.as_ptr(), key(1), 32);
     memcpy(m.insurance_auth.as_ptr(), key(7), 32);
     if n >= 9 { memcpy(m.buffer_auth.as_ptr(), key(8), 32); }
-    log("core_stub: market initialised (Core-заглушка, не настоящий Core Percolator)");
+    log("core_stub: market initialised (Core stub, not the real Percolator Core)");
     0
 }
 
@@ -144,7 +144,7 @@ fn init_portfolio(n: u64) -> u64 {
     if !signer(2) { return E_SIG; }
     let c = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
     if c != 0 { return c; }
-    // checkFreshAccount: writable, владелец программа, точная длина, магия 0
+    // checkFreshAccount: writable, owned by the program, exact length, magic 0
     if !writable(1) { return E_ACCDATA; }
     if !key_eq(owner(1), prog_key()) { return E_OWNER; }
     if dlen(1) != PFL_SIZE { return E_ACCDATA; }
@@ -187,7 +187,7 @@ fn deposit_collateral(n: u64) -> u64 {
     0
 }
 
-// checkAllLegsFreshLoop (requireLocked = true) без verifyLegMktFresh, см. шапку
+// checkAllLegsFreshLoop (requireLocked = true) without verifyLegMktFresh, see the header
 fn check_legs(f: &Portfolio, cur_slot: u64) -> u64 {
     let mut i: u64 = 0;
     while i < MAX_LEGS {
@@ -195,8 +195,8 @@ fn check_legs(f: &Portfolio, cur_slot: u64) -> u64 {
         if l.active != 0 && l.side != SIDE_FLAT {
             if l.last_refresh_slot != cur_slot { return E_STALE_LEG; }
             if !(l.bankrupt_mark == 0 && l.locked_mm >= l.cached_mm) { return E_MARGIN; }
-            // Lean дальше сверяет ногу с живым рынком из хвостовых аккаунтов. В заглушке нет
-            // ни рынков с позициями, ни этой сверки: нога с позицией не поддерживается.
+            // Lean then checks the leg against its live market from the trailing accounts. The stub has
+            // neither markets with positions nor this check: a leg with a position is not supported.
             return E_STALE_LEG;
         }
         i += 1;

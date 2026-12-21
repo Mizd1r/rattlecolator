@@ -1,16 +1,16 @@
 #![dialect(Rust)]
-//! Percolator Core на Rattle: построчный порт percolator-lean @ 2899161 (toly)
-//! `Percolator/Core/{SimpleOps,VaultOps,TradeAndLiqOps,Dispatch}.lean` + ядра `kern.rt`.
+//! Percolator Core in Rattle: a line-by-line port of percolator-lean @ 2899161 (toly)
+//! `Percolator/Core/{SimpleOps,VaultOps,TradeAndLiqOps,Dispatch}.lean` + the kernels in `kern.rt`.
 //!
-//! 21 живая операция с ABI, раскладкой аккаунтов и кодами ошибок Lean:
+//! 21 live operations with Lean's ABI, account layout and error codes:
 //!   0 InitDex, 2 CreateMarket, 4 UpdateOracle, 5 InitPortfolio, 6 DepositCollateral,
 //!   7 WithdrawCollateral, 8 DepositInsurance, 9 WithdrawInsurance, 10 RefreshLeg, 11 Trade,
 //!   12 Liquidate, 13 ClearDeadLeg, 14 StartWindDown, 16 ResolveMarket, 17 ClaimResolved,
 //!   19 CloseAccount, 21 ClaimReward, 22 SetPortfolioMatcher, 23 TradeWithMatcher,
-//!   24 DepositBuffer, 25 WithdrawBuffer. Остальные коды: 123 (invalidInstruction).
+//!   24 DepositBuffer, 25 WithdrawBuffer. Any other code: 123 (invalidInstruction).
 //!
-//! Отличия от Lean (честно): переполнение во внутренних бакетах и mulDiv64 = abort
-//! (транзакция откатывается, код ошибки другой); не больше 32 аккаунтов в инструкции.
+//! Differences from Lean: overflow in the inner buckets and in mulDiv64 aborts
+//! (the transaction reverts, with a different error code); at most 32 accounts per instruction.
 
 use sol::*;
 
@@ -31,7 +31,7 @@ use kern::*;
 const TOKEN_ACC_SIZE: u64 = 165;
 const INPUT_AT: u64 = 0x3_0000_1060;
 
-// индекс аккаунта, который повторяет дубликат i (первый байт его записи во входе)
+// index of the account that duplicate i repeats (first byte of its entry in the input)
 fn dup_target(i: u64) -> u64 {
     let mut at = load_u64(INPUT_AT) + 8;
     let mut j: u64 = 0;
@@ -42,14 +42,14 @@ fn dup_target(i: u64) -> u64 {
     load_u8(at) as u64
 }
 
-// parseStrictK: n >= k, затем первые k не дубликаты
+// parseStrictK: n >= k, then the first k are not duplicates
 fn parse_strict(n: u64, k: u64) -> u64 {
     if n < k { return E_KEYS; }
     if !no_dups(k) { return E_ALIAS; }
     0
 }
 
-// checkFreshAccount: writable, владелец + длина, магия 0 (AccountAlreadyInitialized)
+// checkFreshAccount: writable, owner + length, magic 0 (AccountAlreadyInitialized)
 fn check_fresh_account(i: u64, size: u64) -> u64 {
     if !writable(i) { return E_ACCDATA; }
     if !key_eq(owner(i), prog_key()) { return E_OWNER; }
@@ -58,7 +58,7 @@ fn check_fresh_account(i: u64, size: u64) -> u64 {
     0
 }
 
-// сиды PDA хранилища ["dvlt", dex, bump] (dex = аккаунт di); число сидов
+// seeds of the vault PDA ["dvlt", dex, bump] (dex = account di); number of seeds
 fn vault_seeds(di: u64) -> u64 {
     cpi_seed(0, "dvlt".as_ptr(), 4);
     cpi_seed(1, key(di), 32);
@@ -66,13 +66,13 @@ fn vault_seeds(di: u64) -> u64 {
     3
 }
 
-// перевод из хранилища Dex: tokenTransferCheckedSigned(tokProg, vault, mint, dest, vault)
+// transfer out of the Dex vault: tokenTransferCheckedSigned(tokProg, vault, mint, dest, vault)
 fn vault_pay(di: u64, vault: u64, mint: u64, dest: u64, tokp: u64, amount: u64) -> u64 {
     let ns = vault_seeds(di);
     token::transfer_checked(hdr(vault), hdr(mint), hdr(dest), hdr(vault), hdr(tokp), amount, load_u8(dat(di).wrapping_add(DX_DECIMALS)), ns)
 }
 
-// ---- Token-2022: политика расширений минта (LeanSVM.Token2022)
+// ---- Token-2022: mint extension policy (LeanSVM.Token2022)
 fn rejected_mint_ext(ty: u64, kyc: bool) -> bool {
     if ty == 1 || ty == 14 || ty == 9 || ty == 10 || ty == 26 || ty == 28 || ty == 4 || ty == 16 || ty == 3 || ty == 24 || ty == 25 {
         return true;
@@ -435,7 +435,7 @@ fn fresh_set(arr0: u64, n_arr: u64, ts: u64, tc: u64) {
 }
 
 // ================================================================ op 7 WithdrawCollateral
-// [dex W, pfl W, owner S, destTok, mint, vaultPda, tokProg, (рынки ног...)]  data [7, amount]
+// [dex W, pfl W, owner S, destTok, mint, vaultPda, tokProg, (leg markets...)]  data [7, amount]
 fn handle_withdraw_collateral(n: u64) -> u64 {
     let p = parse_strict(n, 7);
     if p != 0 { return p; }
@@ -544,7 +544,7 @@ fn handle_withdraw_bucket(n: u64, buffer: bool) -> u64 {
     vault_pay(0, 5, 4, 3, 6, amount)
 }
 
-// checkDexMarketPortfolio (аккаунты 0, 1, 2)
+// checkDexMarketPortfolio (accounts 0, 1, 2)
 fn check_dmp() -> u64 {
     if !writable(0) || !writable(1) || !writable(2) { return E_ACCDATA; }
     let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
@@ -599,7 +599,7 @@ fn handle_refresh_leg(n: u64) -> u64 {
 }
 
 // ================================================================ op 11 Trade
-// [dex W, mkt W, pflL W, ownerL S, pflS W, ownerS S (может быть дубликатом 3), (рынки...)]
+// [dex W, mkt W, pflL W, ownerL S, pflS W, ownerS S (may duplicate 3), (markets...)]
 // data [11, mode u8, qty u64 (, execPrice u64)]
 fn handle_trade(n: u64) -> u64 {
     if n < 6 { return E_KEYS; }
@@ -641,7 +641,7 @@ fn handle_trade(n: u64) -> u64 {
 }
 
 // ================================================================ op 12 Liquidate
-// [dex W, mkt W, pfl W, liqTok, mint, vaultPda, tokProg (, liqPfl W, liqOwner S если mode 1), (рынки...)]
+// [dex W, mkt W, pfl W, liqTok, mint, vaultPda, tokProg (, liqPfl W, liqOwner S if mode 1), (markets...)]
 // data [12 (, mode u8 (, reqQty u64))]
 fn handle_liquidate(n: u64) -> u64 {
     let p = parse_strict(n, 7);
@@ -804,7 +804,7 @@ fn handle_liquidate(n: u64) -> u64 {
 }
 
 // ================================================================ op 13 ClearDeadLeg
-// [dex W, mkt W, pfl W, (рынки...)]  data [13]
+// [dex W, mkt W, pfl W, (markets...)]  data [13]
 fn handle_clear_dead_leg(n: u64) -> u64 {
     let p = parse_strict(n, 3);
     if p != 0 { return p; }
@@ -930,7 +930,7 @@ fn handle_claim_resolved(n: u64) -> u64 {
 }
 
 // ================================================================ op 19 CloseAccount
-// [acc W, authority S, dest W (может быть дубликатом 1)]  data [19]
+// [acc W, authority S, dest W (may duplicate 1)]  data [19]
 fn handle_close_account(n: u64) -> u64 {
     if n < 3 { return E_KEYS; }
     if !no_dups(2) { return E_ALIAS; }
@@ -975,7 +975,7 @@ fn handle_close_account(n: u64) -> u64 {
 }
 
 // ================================================================ op 21 ClaimReward
-// [dex W, mkt W, rewAuth S, mint, vaultPda W, destTok W, tokProg]  data [21, amount (0 = всё)]
+// [dex W, mkt W, rewAuth S, mint, vaultPda W, destTok W, tokProg]  data [21, amount (0 = all)]
 fn handle_claim_reward(n: u64) -> u64 {
     let p = parse_strict(n, 7);
     if p != 0 { return p; }

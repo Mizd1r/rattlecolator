@@ -3,13 +3,13 @@ Rattlecolator offline test summary (2026-12-21, rattlec 109dccc)
 b8bc965544532405988bea4645392773a7b972beaefb46bd54396a43c1141832  rc.so
 4a80c2449250328e98c8afc2246a4c95177485d36c9a83dd10ce1842b315516a  ins.so
 ff546fdd63c1399e4923e2016523c716b64f2bd5ffb643f15792eb89ca92373f  vault.so
-09db014c0c45933e6892861e939cc3aa8ae655e7a1d830a68a9719db99df9830  core_stub.so
+58417060708530e9d3561befaf2111df7e8017ea30ed8b6b4e76aaa1ba2baf4a  core_stub.so
 479dc9147b278f2c23dee10924b5e52d1d78b9dfda47877eb4a83112cc45f892  core_nop.so
 fc53c63afb458dc41e5be0f23864cb51f9c12664daea7e6bb339e19a1bdea0a8  core_fail.so
 
-fixtures-12      ИТОГ: совпало 12, не совпало 0, пропущено 0
-fixtures-19      ИТОГ: совпало 19, не совпало 0, пропущено 0
-ins_checks       ИТОГ ins_checks: прошло 96, упало 0
-vault_checks     ИТОГ: прошло 71, упало 0
-rc_e2e           ИТОГ rc_e2e: 104 ок, 0 провалов
+fixtures-12      TOTAL: matched 12, mismatched 0, skipped 0
+fixtures-19      TOTAL: matched 19, mismatched 0, skipped 0
+ins_checks       TOTAL ins_checks: passed 96, failed 0
+vault_checks     TOTAL: passed 71, failed 0
+rc_e2e           TOTAL rc_e2e: 104 ok, 0 failed
 toly-core-tests  RESULT TOTAL pass=43 fail=0

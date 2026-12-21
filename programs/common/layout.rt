@@ -1,17 +1,17 @@
 // ---------------------------------------------------------------------------
-// Общая раскладка аккаунтов Percolator для программ на rattlec.
+// Shared Percolator account layout for the rattlec programs.
 //
-// Источник истины: percolator-lean `Percolator/Layout.lean` (svm_struct Dex, Market,
-// PortfolioHeader, Leg) и `Percolator/InsuranceModule.lean` (InsPoolOff, InsRecOff).
-// Каждая структура ниже #[repr(C)] и даёт ровно те же смещения, что Lean (байты не меняются):
-// зарезервированные дыры Lean записаны явными полями `reserved*` / `pad*`.
-// Размеры: Dex 136, Market 464, PortfolioHeader 144, Leg 104, Portfolio 976, InsPool 168,
-// InsReceipt 136. Проверка смещений: tests/layout (LiteSVM) и фикстуры toly байт в байт.
+// Source of truth: percolator-lean `Percolator/Layout.lean` (svm_struct Dex, Market,
+// PortfolioHeader, Leg) and `Percolator/InsuranceModule.lean` (InsPoolOff, InsRecOff).
+// Every struct below is #[repr(C)] and gives exactly the Lean offsets (bytes unchanged):
+// Lean's reserved holes are written as explicit `reserved*` / `pad*` fields.
+// Sizes: Dex 136, Market 464, PortfolioHeader 144, Leg 104, Portfolio 976, InsPool 168,
+// InsReceipt 136. Offsets are checked by tests/layout (LiteSVM) and toly's fixtures byte for byte.
 // ---------------------------------------------------------------------------
 
 use sol::*;
 
-// ---- встроенные ошибки Solana (ProgramError = n << 32), LeanSVM.Err
+// ---- built-in Solana errors (ProgramError = n << 32), LeanSVM.Err
 pub const E_INVALID_ARGUMENT: u64 = 0x2_0000_0000;
 pub const E_IXDATA: u64 = 0x3_0000_0000; // InvalidInstructionData
 pub const E_ACCDATA: u64 = 0x4_0000_0000; // InvalidAccountData
@@ -40,7 +40,7 @@ pub const E_STALE_LEG: u64 = 122;
 pub const E_INSTR: u64 = 123;
 pub const E_CORE_DEXMM: u64 = 127; // PErr.dexMismatch (Core)
 
-// ---- магии и константы (Layout.lean)
+// ---- magics and constants (Layout.lean)
 pub const MAGIC_DEX: u32 = 0x58454450; // "PDEX"
 pub const MAGIC_MARKET: u32 = 0x50544B4D; // "MKTP"
 pub const MAGIC_PORTFOLIO: u32 = 0x4F4C4650; // "PFLO"
@@ -51,7 +51,7 @@ pub const SIDE_FLAT: u8 = 0;
 pub const BPS_DEN: u64 = 10000;
 pub const MAX_LEGS: u64 = 8;
 
-/// Dex (136 байт). C + I + R + F + B = V.
+/// Dex (136 bytes). C + I + R + F + B = V.
 #[repr(C)]
 pub struct Dex {
     magic: u32,
@@ -71,7 +71,7 @@ pub struct Dex {
     total_buffer: u64,
 }
 
-/// Market (464 байта). Байт 5 и байты 120..128 зарезервированы нулями, как в Lean.
+/// Market (464 bytes). Byte 5 and bytes 120..128 are reserved zeros, as in Lean.
 #[repr(C)]
 pub struct Market {
     magic: u32,
@@ -122,7 +122,7 @@ pub struct Market {
     cum_bad_debt_paid: u64,
 }
 
-/// Нога портфеля (104 байта; байты 4..8 зарезервированы).
+/// Portfolio leg (104 bytes; bytes 4..8 reserved).
 #[repr(C)]
 pub struct Leg {
     active: u8,
@@ -141,7 +141,7 @@ pub struct Leg {
     locked_mm: u64,
 }
 
-/// Portfolio (976 байт) = заголовок 144 байта (байты 5..8 зарезервированы) + 8 ног по 104.
+/// Portfolio (976 bytes) = header of 144 bytes (bytes 5..8 reserved) + 8 legs of 104.
 #[repr(C)]
 pub struct Portfolio {
     magic: u32,
@@ -161,7 +161,7 @@ pub struct Portfolio {
 
 pub const PORTFOLIO_HEADER_SIZE: u64 = 144;
 
-/// InsPool (168 байт), InsuranceModule.lean InsPoolOff. Байты 6..8 нулевые.
+/// InsPool (168 bytes), InsuranceModule.lean InsPoolOff. Bytes 6..8 are zero.
 #[repr(C)]
 pub struct InsPool {
     magic: u32,
@@ -178,7 +178,7 @@ pub struct InsPool {
     market_id: u64,
 }
 
-/// InsReceipt (136 байт), InsuranceModule.lean InsRecOff.
+/// InsReceipt (136 bytes), InsuranceModule.lean InsRecOff.
 #[repr(C)]
 pub struct InsReceipt {
     magic: u32,
@@ -195,7 +195,7 @@ pub struct InsReceipt {
     min_shares: u64,
 }
 
-/// PercolatorVault (304 байта), PercolatorVault.lean PvOff. Байты 6..8 нулевые.
+/// PercolatorVault (304 bytes), PercolatorVault.lean PvOff. Bytes 6..8 are zero.
 #[repr(C)]
 pub struct PVault {
     magic: u32,
@@ -219,7 +219,7 @@ pub struct PVault {
     total_pending_shares: u64,
 }
 
-/// VaultReceipt (152 байта), PercolatorVault.lean PvRecOff. Байты 4..8 нулевые.
+/// VaultReceipt (152 bytes), PercolatorVault.lean PvRecOff. Bytes 4..8 are zero.
 #[repr(C)]
 pub struct PvReceipt {
     magic: u32,
@@ -242,7 +242,7 @@ pub fn zero_key() -> u64 {
     b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".as_ptr()
 }
 
-/// Обнулить `n` байт (n кратно 8), как zeroWords в Lean.
+/// Zero `n` bytes (n a multiple of 8), like zeroWords in Lean.
 pub fn zero_words(at: u64, n: u64) {
     let mut i: u64 = 0;
     while i < n {
@@ -251,10 +251,10 @@ pub fn zero_words(at: u64, n: u64) {
     }
 }
 
-// ---- арифметика как LeanSVM.Math
+// ---- arithmetic as in LeanSVM.Math
 /// satAdd64
 pub fn sat_add(a: u64, b: u64) -> u64 { if a > u64::MAX - b { u64::MAX } else { a + b } }
 pub fn fits(x: u128) -> bool { x <= (u64::MAX as u128) }
-/// mulDiv64 a b d проходит: d > 0 и частное влезает в 64 бита
+/// mulDiv64 a b d succeeds: d > 0 and the quotient fits in 64 bits
 pub fn mul_div_ok(a: u64, b: u64, d: u64) -> bool { d > 0 && fits((a as u128) * (b as u128) / (d as u128)) }
 pub fn mul_div(a: u64, b: u64, d: u64) -> u64 { ((a as u128) * (b as u128) / (d as u128)) as u64 }

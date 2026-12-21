@@ -18,10 +18,11 @@ ff546fdd63c1399e4923e2016523c716b64f2bd5ffb643f15792eb89ca92373f  vault.so
 | 4 | `ins_checks` | every check of `InsuranceModule.lean` in its order, error codes, events, Token-2022, full CPI cycle with Core | **96 / 96** | [ins_checks.log](logs/ins_checks.log) |
 | 5 | `vault_checks` | every check of the withdrawal queue (ops 5, 6, 9) and the NAV valuation | **71 / 71** | [vault_checks.log](logs/vault_checks.log) |
 | 6 | `rc_e2e` | the platform end to end on the real Core and ins: markets on Pyth and PumpSwap, trades, funding, liquidation by a keeper, LP deposits and the queue, fees, pause, close | **104 / 104** | [rc_e2e.log](logs/rc_e2e.log) |
-| 7 | **diff-test** | see below | **0 mismatches** | [difftest.log](logs/difftest.log) |
+| 7 | **diff-test** | `ins.so` vs toly’s ELF and model, `vault.so` vs his model (see below) | **ins: 0 mismatches** | [difftest.log](logs/difftest.log) |
 | 8 | **on-chain = build** | executable sha256 of the mainnet programs vs a fresh build | **3 / 3 match** | [verify-onchain-mainnet.log](logs/verify-onchain-mainnet.log) |
 
-The raw logs are printed by the harness in `tests/harness` (labels are partly in Russian; `OK` / `ИТОГ` = total).
+The raw logs are printed by the harness in `tests/harness` and toly’s runner in `tests/toly-runner`; every log starts
+with the sha256 prefixes of the programs it ran against. `results/SUMMARY.txt` collects the totals.
 
 ## Diff-test
 

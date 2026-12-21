@@ -1,19 +1,19 @@
 #![dialect(Rust)]
-//! Rattlecolator platform (rc) на Rattle: рынки, оракул, vAMM, плечо, пауза, комиссии, закрытие.
+//! Rattlecolator platform (rc) in Rattle: markets, oracle, vAMM, leverage, pause, fees, closing.
 //!
-//! rc не трогает деньги сам: все средства лежат в Core Percolator (programs/core), rc только
-//! подписывает своим PDA `auth` там, где Core требует подпись владельца портфеля / оракула /
-//! получателя комиссий / bufferAuth, и проверяет правила платформы до и после CPI в Core.
+//! rc never touches money itself: all funds sit in Percolator Core (programs/core); rc only
+//! signs with its PDA `auth` where Core requires the signature of the portfolio owner / oracle /
+//! fee recipient / bufferAuth, and checks the platform rules before and after each CPI into Core.
 //!
 //!   PDA rc: cfg ["cfg"], auth ["auth"], mcfg ["mcfg", core_mkt], house ["hp", core_mkt],
 //!           trader ["tp", dex, user], dex ["dex", mint].
-//!   Портфели трейдеров и house-портфель рынка: владелец в Core = auth (подписывает rc).
-//!   Контрагент трейдера = house-портфель рынка; цена vAMM = марк ± (спред + импакт от перекоса).
-//!   Кипер (крэнк оракула/фандинга, ликвидации, комиссии) = любой подписант, только газ.
+//!   Trader portfolios and the market's house portfolio: owner in Core = auth (signed by rc).
+//!   The trader's counterparty = the market's house portfolio; vAMM price = mark ± (spread + skew impact).
+//!   Keeper (oracle/funding crank, liquidations, fees) = any signer, gas only.
 //!
 //! ops: 0 InitConfig, 1 SetConfig, 2 CreateMarket, 3 InitDex, 4 Crank, 5 Trade, 6 InitTrader,
 //!      7 Withdraw, 8 Liquidate, 9 ClaimFees, 10 SetMarket, 11 HouseWithdraw, 12 CloseMarket,
-//!      13 CloseTrader, 14 Sweep, 15 SetTier (аттестатор тиров: скидка комиссии, надбавка создателю).
+//!      13 CloseTrader, 14 Sweep, 15 SetTier (tier attestor: fee discount, creator boost).
 
 use sol::*;
 
@@ -24,27 +24,27 @@ use cpi::*;
 mod accounts;
 use accounts::*;
 
-// ---- ошибки rc (6000+), чтобы не путать с кодами Core (100..131)
+// ---- rc errors (6000+), so they never collide with Core codes (100..131)
 const E_IXDATA: u64 = 0x3_0000_0000;
 const E_ACCDATA: u64 = 0x4_0000_0000;
 const E_SIG: u64 = 0x8_0000_0000;
 const E_KEYS: u64 = 0xb_0000_0000;
 const E_OWNER: u64 = 0x12_0000_0000;
-const R_UNAUTH: u64 = 6001;      // не админ / не создатель
-const R_PAUSED: u64 = 6002;      // пауза: можно только уменьшать позицию
-const R_BAD_PDA: u64 = 6003;     // адрес не тот PDA
-const R_BAD_ORACLE: u64 = 6004;  // нет поддерживаемого пула / фида или он не тот
-const R_STALE: u64 = 6005;       // фид Pyth устарел / широкий conf
-const R_NO_LIQ: u64 = 6006;      // в пуле нет ликвидности
-const R_LEVERAGE: u64 = 6007;    // превышен лимит плеча рынка
-const R_SLIPPAGE: u64 = 6008;    // цена хуже лимита
+const R_UNAUTH: u64 = 6001;      // not admin / not creator
+const R_PAUSED: u64 = 6002;      // paused: positions can only be reduced
+const R_BAD_PDA: u64 = 6003;     // address is not the expected PDA
+const R_BAD_ORACLE: u64 = 6004;  // no supported pool / feed, or the wrong one
+const R_STALE: u64 = 6005;       // Pyth feed stale / confidence too wide
+const R_NO_LIQ: u64 = 6006;      // no liquidity in the pool
+const R_LEVERAGE: u64 = 6007;    // market leverage limit exceeded
+const R_SLIPPAGE: u64 = 6008;    // price worse than the limit
 const R_BAD_PARAMS: u64 = 6009;
-const R_BAD_DEST: u64 = 6010;    // токен-аккаунт назначения не того владельца/минта
-const R_CLOSING: u64 = 6011;     // рынок закрывается
+const R_BAD_DEST: u64 = 6010;    // destination token account has the wrong owner/mint
+const R_CLOSING: u64 = 6011;     // market is closing
 const R_INITED: u64 = 6012;
-const R_BAD_QUOTE: u64 = 6013;   // котировка пула не SOL/USDC
+const R_BAD_QUOTE: u64 = 6013;   // pool quote is not SOL/USDC
 
-// ---- константы
+// ---- constants
 const BPS: u64 = 10_000;
 const MAGIC_CFG: u32 = 0x47464352;  // "RCFG"
 const MAGIC_MCFG: u32 = 0x4B4D4352; // "RCMK"
@@ -53,14 +53,14 @@ const MCFG_SIZE: u64 = 448;
 const PFL_SIZE: u64 = 976;
 const DEX_SIZE: u64 = 136;
 const SLOTS_8H: u64 = 72_000;
-// tcfg (PDA ["tier"]): аттестатор тиров (ключ бэкенда), потолок скидки, надбавка создателю
+// tcfg (PDA ["tier"]): tier attestor (backend key), discount cap, creator boost
 const MAGIC_TIER: u32 = 0x52544352; // "RCTR"
 const TIER_SIZE: u64 = 64;
 const T_ATTESTOR: u64 = 8;
 const T_MAX_DISC: u64 = 40;
 const T_BOOST: u64 = 48;
-const MC_FEE_TO: u64 = 416;   // получатель доли создателя (0 = создатель)
-const MF_BOOST: u8 = 4;       // MC_FLAGS бит 2: повышенная доля создателя (тир Pro)
+const MC_FEE_TO: u64 = 416;   // creator share recipient (0 = the creator)
+const MF_BOOST: u8 = 4;       // MC_FLAGS bit 2: boosted creator share (Pro tier)
 
 // cfg
 const CF_PAUSED: u64 = 4;
@@ -78,19 +78,19 @@ const CF_MAX_CONF: u64 = 168;
 const CF_MARKETS: u64 = 176;
 
 // mcfg
-const MC_KIND: u64 = 4;       // 0 = USDC линейный (Pyth), 1 = в токене (пул, цена = токен за котируемый)
+const MC_KIND: u64 = 4;       // 0 = USDC linear (Pyth), 1 = in the token (pool, price = token per quote)
 const MC_OTYPE: u64 = 5;      // 1 Pyth, 2 PumpSwap, 3 Raydium CPMM, 4 Raydium AMM v4, 5 Meteora DAMM v2
 const MC_PAUSED: u64 = 6;
-const MC_FLAGS: u64 = 7;      // бит 0 = закрывается, бит 1 = base/quote перевёрнуты в пуле
+const MC_FLAGS: u64 = 7;      // bit 0 = closing, bit 1 = base/quote flipped in the pool
 const MC_CORE_MKT: u64 = 8;
 const MC_DEX: u64 = 40;
 const MC_CREATOR: u64 = 72;
 const MC_ORACLE: u64 = 104;
-const MC_VAULT_A: u64 = 136;  // хранилище токена рынка
-const MC_VAULT_B: u64 = 168;  // хранилище котируемого (SOL/USDC)
+const MC_VAULT_A: u64 = 136;  // pool vault of the market token
+const MC_VAULT_B: u64 = 168;  // pool vault of the quote (SOL/USDC)
 const MC_HOUSE: u64 = 200;
-const MC_FEED: u64 = 232;     // feed_id Pyth / mint рынка
-const MC_SCALE: u64 = 264;    // множитель цены (10^s)
+const MC_FEED: u64 = 232;     // Pyth feed_id / market mint
+const MC_SCALE: u64 = 264;    // price multiplier (10^s)
 const MC_START_LEV: u64 = 272;
 const MC_MAX_LEV: u64 = 280;
 const MC_INS_PER_LEV: u64 = 288;
@@ -104,10 +104,10 @@ const MC_LAST_LIQ: u64 = 344;
 const MC_LAST_PX: u64 = 352;
 const MC_CREATED: u64 = 360;
 const MC_MAX_FUND: u64 = 368;
-const MC_MID: u64 = 376;      // marketId в Core
-const MC_INS_POOL: u64 = 384; // PDA пула страхового фонда (insuranceAuth в Core)
+const MC_MID: u64 = 376;      // marketId in Core
+const MC_INS_POOL: u64 = 384; // insurance pool PDA (insuranceAuth in Core)
 
-// Core: смещения (Layout.lean)
+// Core: offsets (Layout.lean)
 const DX_QUOTE_MINT: u64 = 8;
 const DX_VAULT_PDA: u64 = 40;
 const MK_STATUS: u64 = 4;
@@ -132,7 +132,7 @@ const LG_SIDE: u64 = 1;
 const LG_MID: u64 = 8;
 const LG_RAW: u64 = 48;
 
-// ---- программы
+// ---- programs
 fn pyth_receiver_id() -> u64 {
     // rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ
     b"\x0c\xb7\xfa\xbb\x52\xf7\xa6\x48\xbb\x5b\x31\x7d\x9a\x01\x8b\x90\x57\xcb\x02\x47\x74\xfa\xfe\x01\xe6\xc4\xdf\x98\xcc\x38\x58\x81".as_ptr()
@@ -165,14 +165,14 @@ fn system_id() -> u64 {
     b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".as_ptr()
 }
 
-// ---- свой регион CPI (больше аккаунтов, чем у lib/cpi.rt)
+// ---- own CPI region (more accounts than lib/cpi.rt)
 const X_IX: u64 = 0x3_0000_2000;
 const X_METAS: u64 = 0x3_0000_2040;  // 20 x 16
 const X_INFOS: u64 = 0x3_0000_2200;  // 20 x 56
 const X_DATA: u64 = 0x3_0000_2700;   // 512
 const X_SEEDS: u64 = 0x3_0000_2900;  // 4 x 16
 const X_SIGNERS: u64 = 0x3_0000_2980; // 2 x 16
-const X_SEEDS2: u64 = 0x3_0000_29c0;  // второй набор сидов
+const X_SEEDS2: u64 = 0x3_0000_29c0;  // second seed set
 const X_ADDR: u64 = 0x3_0000_2a00;
 const X_BUMP: u64 = 0x3_0000_2a20;
 const X_TMP: u64 = 0x3_0000_2a40;
@@ -196,10 +196,10 @@ fn xi(slot: u64, i: u64) {
     store_u8(at.wrapping_add(49), load_u8(acc.wrapping_add(ACC_IS_WRITABLE)));
     store_u8(at.wrapping_add(50), load_u8(acc.wrapping_add(ACC_EXECUTABLE)));
 }
-// аккаунт i в CPI: мета + инфо в слот
+// account i in the CPI: meta + info into the slot
 fn xa(slot: u64, i: u64, w: bool, s: bool) { xm(slot, i, w, s); xi(slot, i); }
 
-// сиды подписантов: группа 0 = auth ["auth", bump]; группа 1 (опц.) в X_SEEDS2
+// signer seeds: group 0 = auth ["auth", bump]; group 1 (optional) in X_SEEDS2
 fn seeds_auth() {
     store_u64(X_SEEDS, "auth".as_ptr());
     store_u64(X_SEEDS + 8, 4);
@@ -222,8 +222,8 @@ fn xcall(prog: u64, n: u64, dlen_v: u64, sign_groups: u64) -> u64 {
     invoke_signed(X_IX, X_INFOS, n, X_SIGNERS, sign_groups)
 }
 
-// найти канонический PDA для n сидов X_SEEDS2 (до 3) под программой prog -> X_ADDR, X_BUMP;
-// добавляет bump сидом n и пишет число сидов (n+1) в X_TMP
+// find the canonical PDA for n seeds in X_SEEDS2 (up to 3) under program prog, into X_ADDR, X_BUMP;
+// appends the bump as seed n and writes the seed count (n+1) to X_TMP
 fn find_pda2(n: u64, prog: u64) -> bool {
     if try_find_program_address(X_SEEDS2, n, prog, X_ADDR, X_BUMP) != 0 { return false; }
     store_u64(X_SEEDS2 + 16 * n, X_BUMP);
@@ -236,7 +236,7 @@ fn seed2(slot: u64, addr: u64, len: u64) {
     store_u64(X_SEEDS2 + 16 * slot + 8, len);
 }
 
-// ---- cfg (всегда аккаунт с индексом CFG_I текущей инструкции)
+// ---- cfg (always the account at index CFG_I of the current instruction)
 const CFG_AT: u64 = 0x3_0000_1000;
 fn cfg_dat() -> u64 { load_u64(CFG_AT) }
 fn load_cfg(i: u64) -> u64 {
@@ -247,7 +247,7 @@ fn load_cfg(i: u64) -> u64 {
 }
 fn core_id() -> u64 { cfg_dat().wrapping_add(CF_CORE) }
 fn check_core(i: u64) -> u64 { if key_eq(key(i), core_id()) { 0 } else { R_BAD_PARAMS } }
-// auth: ключ аккаунта i = PDA ["auth", bump]
+// auth: key of account i = PDA ["auth", bump]
 fn check_auth(i: u64) -> u64 {
     store_u64(X_SEEDS2, "auth".as_ptr());
     store_u64(X_SEEDS2 + 8, 4);
@@ -267,7 +267,7 @@ fn load_tier(i: u64) -> u64 {
     if dlen(i) != TIER_SIZE || load_u32(dat(i)) != MAGIC_TIER { return E_ACCDATA; }
     0
 }
-// подписант s = аттестатор из tcfg (аккаунт t)
+// signer s = the attestor from tcfg (account t)
 fn is_attestor(s: u64, t: u64) -> bool { load_tier(t) == 0 && signer(s) && key_eq(key(s), dat(t).wrapping_add(T_ATTESTOR)) }
 fn zero32(p: u64) -> bool { (load_u64(p) | load_u64(p.wrapping_add(8)) | load_u64(p.wrapping_add(16)) | load_u64(p.wrapping_add(24))) == 0 }
 
@@ -276,17 +276,17 @@ fn st(p: u64, o: u64, v: u64) { store_u64(p.wrapping_add(o), v); }
 fn min64(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 fn mdiv(a: u64, b: u64, d: u64) -> u64 { ((a as u128) * (b as u128) / (d as u128)) as u64 }
 
-// токен-аккаунт i: владелец (поле owner токен-аккаунта) и минт
+// token account i: owner (the token account's owner field) and mint
 fn tok_owner_is(i: u64, who: u64) -> bool { key_eq(dat(i) + 32, who) }
 fn tok_mint_is(i: u64, mint: u64) -> bool { key_eq(dat(i), mint) }
 fn tok_amount(i: u64) -> u64 { load_u64(dat(i).wrapping_add(64)) }
 fn is_token_prog_owned(i: u64) -> bool {
     let o = owner(i);
-    // Tokenkeg / Tokenz (первые 8 байт обоих одинаковые 0x06ddf6e1)
+    // Tokenkeg / Tokenz (the first 8 bytes of both are the same 0x06ddf6e1)
     load_u32(o) == 0xe1f6dd06 && dlen(i) >= 165
 }
 
-// создать аккаунт new (PDA rc с сидами X_SEEDS2) размером space с владельцем owner_ptr
+// create account new (rc PDA with seeds X_SEEDS2) of size space owned by owner_ptr
 fn create_pda_account(payer: u64, new: u64, sys: u64, space: u64, owner_ptr: u64) -> u64 {
     let lamports = rent_minimum(space);
     store_u32(X_DATA, 0);
@@ -296,7 +296,7 @@ fn create_pda_account(payer: u64, new: u64, sys: u64, space: u64, owner_ptr: u64
     xa(0, payer, true, true);
     xa(1, new, true, true);
     xi(2, sys);
-    // подпись только группой X_SEEDS2 (без auth): переставляем как группу 0
+    // signed by the X_SEEDS2 group only (no auth): move it into group 0
     store_u64(X_IX, key(sys));
     store_u64(X_IX + 8, X_METAS);
     store_u64(X_IX + 16, 2);
@@ -343,7 +343,7 @@ fn init_config(n: u64) -> u64 {
     0
 }
 
-// ================================================================ op 1 SetConfig (админ)
+// ================================================================ op 1 SetConfig (admin)
 // [admin S, cfg W]  data [1, field u8, ...]
 //   0 paused u8 | 1 creator,ins,platform bps u16 x3 | 2 platform(32) | 3 admin(32) | 4 pyth_age u64 | 5 max_conf_bps u64
 fn set_config(n: u64) -> u64 {
@@ -372,8 +372,8 @@ fn set_config(n: u64) -> u64 {
     R_BAD_PARAMS
 }
 
-// ---- оракул: цена в единицах Core (марк E6) и ликвидность котируемого
-// Возвращает (цена, ликвидность котируемого, ошибка). Аккаунты: oracle oi, хранилища va/vb.
+// ---- oracle: price in Core units (mark E6) and quote liquidity
+// Returns (price, quote liquidity, error). Accounts: oracle oi, pool vaults va/vb.
 fn pow10(e: u64) -> u64 {
     let mut r: u64 = 1;
     let mut i: u64 = 0;
@@ -386,7 +386,7 @@ fn pyth_price(m: u64, oi: u64) -> (u64, u64, u64) {
     if !key_eq(key(oi), m.wrapping_add(MC_ORACLE)) { return (0, 0, R_BAD_ORACLE); }
     let d = dat(oi);
     if dlen(oi) < 133 { return (0, 0, R_BAD_ORACLE); }
-    if load_u8(d.wrapping_add(40)) != 1 { return (0, 0, R_BAD_ORACLE); } // только Full verification
+    if load_u8(d.wrapping_add(40)) != 1 { return (0, 0, R_BAD_ORACLE); } // Full verification only
     if !key_eq(d + 41, m.wrapping_add(MC_FEED)) { return (0, 0, R_BAD_ORACLE); }
     let price = load_u64(d.wrapping_add(73)) as i64;
     let conf = load_u64(d.wrapping_add(81));
@@ -398,14 +398,14 @@ fn pyth_price(m: u64, oi: u64) -> (u64, u64, u64) {
     let age = if cur > posted { cur - posted } else { 0 };
     if age > ld(cfg_dat(), CF_PYTH_AGE) { return (0, 0, R_STALE); }
     if mdiv(conf, BPS, p) > ld(cfg_dat(), CF_MAX_CONF) { return (0, 0, R_STALE); }
-    // цена Core = usd * 1e6 (единица размера = 1e-6 актива) = price * 10^(expo + 6)
+    // Core price = usd * 1e6 (size unit = 1e-6 of the asset) = price * 10^(expo + 6)
     let e6 = (expo as i64) + 6;
     let scale = ld(m, MC_SCALE);
     let core_px = if e6 >= 0 { p * pow10(e6 as u64) * scale } else { mdiv(p, scale, pow10((0 - e6) as u64)) };
     (core_px, 0xFFFFFFFFFFFFFFFF, 0)
 }
 
-// цена пула: токен рынка за котируемый (сырые единицы) * 1e6 * scale
+// pool price: market token per quote (raw units) * 1e6 * scale
 fn pool_price(m: u64, oi: u64, va: u64, vb: u64) -> (u64, u64, u64) {
     if !key_eq(key(oi), m.wrapping_add(MC_ORACLE)) { return (0, 0, R_BAD_ORACLE); }
     let ot = load_u8(m.wrapping_add(MC_OTYPE)) as u64;
@@ -419,7 +419,7 @@ fn pool_price(m: u64, oi: u64, va: u64, vb: u64) -> (u64, u64, u64) {
         if s == 0 { return (0, 0, R_NO_LIQ); }
         let flipped = (load_u8(m.wrapping_add(MC_FLAGS)) & 2) != 0;
         let mul: u128 = (1u128 << 64) * (1_000_000u128 * (scale as u128));
-        // a = токен рынка, b = котируемый: цена a за b = 2^128 / s^2; иначе s^2 / 2^128
+        // a = market token, b = quote: price of a in b = 2^128 / s^2; else s^2 / 2^128
         let px: u128 = if !flipped {
             (mul / s) * (1u128 << 64) / s
         } else {
@@ -439,8 +439,8 @@ fn oracle_price(m: u64, oi: u64, va: u64, vb: u64) -> (u64, u64, u64) {
     if load_u8(m.wrapping_add(MC_OTYPE)) == 1 { pyth_price(m, oi) } else { pool_price(m, oi, va, vb) }
 }
 
-// при создании: определить хранилища пула по раскладке DEX (проверено по mainnet)
-// mint = токен рынка. Пишет MC_VAULT_A/B, флаг переворота. Возвращает ошибку.
+// at creation: locate the pool vaults from the DEX layout (checked against mainnet)
+// mint = market token. Writes MC_VAULT_A/B and the flip flag. Returns an error.
 fn bind_pool(m: u64, oi: u64, va: u64, vb: u64, mint: u64) -> u64 {
     let ot = load_u8(m.wrapping_add(MC_OTYPE)) as u64;
     let d = dat(oi);
@@ -480,7 +480,7 @@ fn bind_pool(m: u64, oi: u64, va: u64, vb: u64, mint: u64) -> u64 {
     0
 }
 
-// параметры риска Core из плеча: im = 1e4/lev, mm = im/2, liq = mm/5, maxMove = макс. допустимый
+// Core risk params from leverage: im = 1e4/lev, mm = im/2, liq = mm/5, maxMove = max allowed
 fn risk_params(max_lev: u64) -> (u64, u64, u64, u64) {
     let im = BPS / max_lev;
     let mm = im / 2;
@@ -499,7 +499,7 @@ fn risk_params(max_lev: u64) -> (u64, u64, u64, u64) {
 // [creator S W, cfg W, mcfg W, core, dex W, core_mkt W, house W, mint, auth, sys, oracle, vault_a, vault_b]
 // data [2, otype u8, scale_exp u8, max_lev u16, start_lev u16, thin_lev u16, spread_bps u16, skew_bps u16,
 //       fund_k_bps u16, trade_fee_bps u16, max_front_bps u16, ins_per_lev u64, thin_liq u64, depth u64,
-//       max_oi u64, min_mm u64, max_stale u64, ins_cooldown u64, feed_id(32)]   = 1+2+16+56+32 = 107... см. ниже
+//       max_oi u64, min_mm u64, max_stale u64, ins_cooldown u64, feed_id(32)]   = 1+2+16+56+32 = 107... see below
 const CM_LEN: u64 = 125;
 fn create_market(n: u64) -> u64 {
     if n < 13 { return E_KEYS; }
@@ -533,7 +533,7 @@ fn create_market(n: u64) -> u64 {
     let max_stale = load_u64(x.wrapping_add(59));
     let cooldown = load_u64(x.wrapping_add(67));
     let delay = load_u64(x.wrapping_add(75));
-    // x+83: feed_id (32) для Pyth; x+115: max_fund_8h_bps u16; x+117: reserved
+    // x+83: feed_id (32) for Pyth; x+115: max_fund_8h_bps u16; x+117: reserved
     let max_fund = load_u16(x.wrapping_add(115)) as u64;
     if !(max_lev >= 1 && max_lev <= 50 && start_lev >= 1 && start_lev <= max_lev && thin_lev >= 1) { return R_BAD_PARAMS; }
     if !(depth > 0 && sexp <= 12 && max_fund >= 1 && max_fund <= 1000) { return R_BAD_PARAMS; }
@@ -576,7 +576,7 @@ fn create_market(n: u64) -> u64 {
     if e != 0 { return e; }
     st(m, MC_LAST_PX, px);
     st(m, MC_LAST_LIQ, liq);
-    // пул страхового фонда (InsuranceModule): PDA ["ins_pool", mkt, cooldown_le (, delay_le)]
+    // insurance pool (InsuranceModule): PDA ["ins_pool", mkt, cooldown_le (, delay_le)]
     seed2(0, "ins_pool".as_ptr(), 8);
     seed2(1, key(5), 32);
     store_u64(X_TMP + 8, cooldown);
@@ -602,7 +602,7 @@ fn create_market(n: u64) -> u64 {
     memcpy(dd.wrapping_add(81), key(8), 32);                 // rewardRecipient = auth
     store_u64(dd.wrapping_add(113), max_fund << 32);         // fundingCfg: maxFund8hBps
     store_u16(dd.wrapping_add(121), mfront as u16);          // maxFrontBps
-    memcpy(dd.wrapping_add(123), m.wrapping_add(MC_INS_POOL), 32);       // insuranceAuth = пул InsuranceModule
+    memcpy(dd.wrapping_add(123), m.wrapping_add(MC_INS_POOL), 32);       // insuranceAuth = InsuranceModule pool
     memcpy(dd.wrapping_add(155), key(8), 32);                // bufferAuth = auth
     xa(0, 4, true, false);
     xa(1, 5, true, false);
@@ -611,7 +611,7 @@ fn create_market(n: u64) -> u64 {
     let r1 = xcall(core_id(), 4, 187, 0);
     if r1 != 0 { return r1; }
     st(m, MC_MID, load_u64(dat(5).wrapping_add(MK_ID)));
-    // house-портфель: PDA ["hp", core_mkt], владелец аккаунта Core, владелец портфеля auth
+    // house portfolio: PDA ["hp", core_mkt], account owned by Core, portfolio owner auth
     seed2(0, "hp".as_ptr(), 2);
     seed2(1, key(5), 32);
     if !find_pda2(2, prog_key()) || !key_eq(X_ADDR, key(6)) { return R_BAD_PDA; }
@@ -629,7 +629,7 @@ fn create_market(n: u64) -> u64 {
     0
 }
 
-// ================================================================ op 3 InitDex (один Dex на минт залога)
+// ================================================================ op 3 InitDex (one Dex per collateral mint)
 // [payer S W, cfg, core, dex W (PDA ["dex", mint]), mint, vaultPda W, tokProg, sys]  data [3, vault_bump]
 fn init_dex(n: u64) -> u64 {
     if n < 8 { return E_KEYS; }
@@ -650,10 +650,10 @@ fn init_dex(n: u64) -> u64 {
     store_u8(dd, 0);
     store_u8(dd.wrapping_add(1), ixd8(1) as u8);
     store_u8(dd.wrapping_add(2), load_u8(dat(4).wrapping_add(44)));
-    // allowFreeze: у mainnet USDC есть freeze authority (Circle), без флага Core отвечает 103.
-    // Разрешаем только для USDC; мемкоины и прочие минты с freeze authority по-прежнему отклоняются.
+    // allowFreeze: mainnet USDC has a freeze authority (Circle); without the flag Core answers 103.
+    // Allowed for USDC only; memecoins and other mints with a freeze authority are still rejected.
     store_u8(dd.wrapping_add(3), if key_eq(key(4), usdc_mint()) { 1 } else { 0 });
-    // Core (Lean) требует rentLamports >= 2 039 280 (рента 165 байт по старой ставке)
+    // Core (Lean) requires rentLamports >= 2 039 280 (rent for 165 bytes at the old rate)
     let rent = rent_minimum(165);
     store_u64(dd.wrapping_add(4), if rent < 2_039_280 { 2_039_280 } else { rent });
     xa(0, 3, true, false);
@@ -665,7 +665,7 @@ fn init_dex(n: u64) -> u64 {
     xcall(core_id(), 6, 12, 0)
 }
 
-// ---- house: знаковая позиция (raw basis; + лонг, - шорт) для marketId mid
+// ---- house: signed position (raw basis; + long, - short) for marketId mid
 fn leg_pos(f: u64, mid: u64) -> (u64, bool) {
     let mut i: u64 = 0;
     while i < 8 {
@@ -682,7 +682,7 @@ fn leg_pos(f: u64, mid: u64) -> (u64, bool) {
     (0, true)
 }
 
-// ================================================================ op 4 Crank (кипер, любой подписант)
+// ================================================================ op 4 Crank (keeper, any signer)
 // [cranker S, cfg, mcfg W, core, core_mkt W, auth, house, oracle, vault_a, vault_b]  data [4]
 fn crank(n: u64) -> u64 {
     if n < 10 { return E_KEYS; }
@@ -703,8 +703,8 @@ fn crank(n: u64) -> u64 {
     let old = ld(mk, MK_MARK);
     let last = ld(mk, MK_LAST_ORACLE);
     let cur = slot();
-    // цену уже обновили в этом слоте (кипер или другая tx): крэнк не нужен, сделка в той же tx идёт по свежей цене.
-    // Иначе Core вернёт 126 и пользовательская tx упадёт из-за гонки с кипером.
+    // the price was already updated in this slot (keeper or another tx): no crank needed, a trade in the same tx uses the fresh price.
+    // Otherwise Core returns 126 and the user's tx fails on a race with the keeper.
     if cur <= last { return 0; }
     let empty = ld(mk, MK_OI_L) == 0 && ld(mk, MK_OI_S) == 0 && ld(mk, MK_RAW_L) == 0 && ld(mk, MK_RAW_S) == 0;
     let mut newp = target;
@@ -717,7 +717,7 @@ fn crank(n: u64) -> u64 {
         if target > old + max_allowed { newp = old + max_allowed; }
         if old > max_allowed && target < old - max_allowed { newp = old - max_allowed; }
         let diff = if newp >= old { newp - old } else { old - newp };
-        // фандинг от перекоса house: house шорт (трейдеры в лонге) => лонги платят (fundSign 0)
+        // funding from the house skew: house short (traders long) => longs pay (fundSign 0)
         let (hraw, hlong) = leg_pos(dat(6), ld(m, MC_MID));
         let fcfg = ld(mk, MK_FUND_CFG);
         if hraw > 0 && fcfg != 0 {
@@ -729,7 +729,7 @@ fn crank(n: u64) -> u64 {
             let cap = mdiv(old, max_fund * 100 * dt, 1_000_000 * SLOTS_8H);
             fe6 = min64(want, min64(rem, cap));
             fsign = if hlong { 0 } else { 0 };
-            // house лонг (трейдеры в шорте) => шорты платят => лонги получают (fundSign 1)
+            // house long (traders short) => shorts pay => longs receive (fundSign 1)
             if hlong { fsign = 1; }
         }
     }
@@ -747,7 +747,7 @@ fn crank(n: u64) -> u64 {
     0
 }
 
-// лимит плеча рынка: растёт с капиталом страхового фонда, ниже на тонком пуле
+// market leverage limit: grows with the insurance fund capital, lower on a thin pool
 fn lev_limit(m: u64, mk: u64) -> u64 {
     let maxl = ld(m, MC_MAX_LEV);
     let per = ld(m, MC_INS_PER_LEV);
@@ -758,8 +758,8 @@ fn lev_limit(m: u64, mk: u64) -> u64 {
 }
 
 // ================================================================ op 5 Trade
-// [user S, cfg, mcfg, core, dex W, core_mkt W, trader W, house W, auth, (рынки для свежести...)]
-// data [5, side u8 (0 покупка = лонг Core, 1 продажа), qty u64, limit_px u64 (0 = без лимита)]
+// [user S, cfg, mcfg, core, dex W, core_mkt W, trader W, house W, auth, (markets for freshness...)]
+// data [5, side u8 (0 buy = Core long, 1 sell), qty u64, limit_px u64 (0 = no limit)]
 fn trade(n: u64) -> u64 {
     if n < 9 { return E_KEYS; }
     let l = load_cfg(1);
@@ -781,9 +781,9 @@ fn trade(n: u64) -> u64 {
     let qty = load_u64(ix_data().wrapping_add(2));
     let limit = load_u64(ix_data().wrapping_add(10));
     if side > 1 || qty == 0 { return R_BAD_PARAMS; }
-    // скидка тира: data[18..20] disc_bps; аккаунты [9 tcfg, 10 аттестатор S, 11 токен-аккаунт
-    // трейдера W, 12 mint, 13 vault W, 14 tokProg], рынки ног с 15. Возврат = комиссия сделки * disc
-    // из накопленных комиссий рынка на кошелёк трейдера (Core op 21) в той же tx.
+    // tier discount: data[18..20] disc_bps; accounts [9 tcfg, 10 attestor S, 11 trader's token
+    // account W, 12 mint, 13 vault W, 14 tokProg], leg markets from 15. Refund = trade fee * disc
+    // from the market's accrued fees to the trader's wallet (Core op 21) in the same tx.
     let disc = if ix_len() >= 20 { load_u16(ix_data().wrapping_add(18)) as u64 } else { 0 };
     let base: u64 = if disc > 0 { 15 } else { 9 };
     if disc > 0 {
@@ -798,7 +798,7 @@ fn trade(n: u64) -> u64 {
     let buy = side == 0;
     let (traw0, tlong0) = leg_pos(dat(6), mid);
     let (hraw0, hlong0) = leg_pos(dat(7), mid);
-    // vAMM: house после сделки
+    // vAMM: house after the trade
     let hs0: i128 = if hlong0 { hraw0 as i128 } else { 0 - (hraw0 as i128) };
     let hs1: i128 = if buy { hs0 - (qty as i128) } else { hs0 + (qty as i128) };
     let habs1: u64 = if hs1 < 0 { (0 - hs1) as u64 } else { hs1 as u64 };
@@ -815,7 +815,7 @@ fn trade(n: u64) -> u64 {
         if buy && px > limit { return R_SLIPPAGE; }
         if !buy && px < limit { return R_SLIPPAGE; }
     }
-    // Core op 11 mode 4: pflL = покупатель, pflS = продавец; оба владельца = auth
+    // Core op 11 mode 4: pflL = buyer, pflS = seller; both owners = auth
     let paused = load_u8(cfg_dat().wrapping_add(CF_PAUSED)) != 0 || load_u8(m.wrapping_add(MC_PAUSED)) != 0 || (load_u8(m.wrapping_add(MC_FLAGS)) & 1) != 0;
     store_u8(X_DATA, 11);
     store_u8(X_DATA + 1, 4);
@@ -837,7 +837,7 @@ fn trade(n: u64) -> u64 {
     seeds_auth();
     let r = xcall(core_id(), s, 18, 1);
     if r != 0 { return r; }
-    // после сделки: позиция трейдера выросла? тогда пауза запрещает, а плечо ограничено
+    // after the trade: did the trader's position grow? then a pause forbids it and leverage is capped
     let (traw1, tlong1) = leg_pos(dat(6), mid);
     let grew = traw1 > 0 && (traw1 > traw0 || (traw0 > 0 && tlong1 != tlong0));
     if grew {
@@ -849,8 +849,8 @@ fn trade(n: u64) -> u64 {
         if (notional as u128) > (lim as u128) * (coll as u128) { return R_LEVERAGE; }
     }
     if disc > 0 {
-        // Core берёт комиссию с обеих сторон сделки (трейдер и house, одинаковый размер и цена):
-        // доля трейдера = половина прироста накопленных комиссий
+        // Core charges the fee on both sides of the trade (trader and house, same size and price):
+        // the trader's share = half of the increase in accrued fees
         let fee = ld(mk, MK_REWARD) - rew0;
         let rb = mdiv(fee, disc, 2 * BPS);
         if rb > 0 {
@@ -885,8 +885,8 @@ fn init_trader(n: u64) -> u64 {
     xcall(core_id(), 3, 1, 1)
 }
 
-// ================================================================ op 7 Withdraw (залог трейдера)
-// [user S, cfg, core, dex W, trader W, auth, dest W, mint, vault W, tokProg, (рынки ног...)]  data [7, amount]
+// ================================================================ op 7 Withdraw (trader collateral)
+// [user S, cfg, core, dex W, trader W, auth, dest W, mint, vault W, tokProg, (leg markets...)]  data [7, amount]
 fn withdraw(n: u64) -> u64 {
     if n < 10 { return E_KEYS; }
     let l = load_cfg(1);
@@ -904,7 +904,7 @@ fn withdraw(n: u64) -> u64 {
     core_withdraw(3, 4, 5, 6, 7, 8, 9, 10, n, ixd64(1))
 }
 
-// Core op 7: [dex W, pfl W, owner S (auth), destTok W, mint, vault W, tokProg, (рынки с from_i...)]
+// Core op 7: [dex W, pfl W, owner S (auth), destTok W, mint, vault W, tokProg, (markets from from_i...)]
 fn core_withdraw(dex: u64, pfl: u64, auth: u64, dest: u64, mint: u64, vault: u64, tokp: u64, from_i: u64, n: u64, amount: u64) -> u64 {
     store_u8(X_DATA, 7);
     store_u64(X_DATA + 1, amount);
@@ -926,7 +926,7 @@ fn core_withdraw(dex: u64, pfl: u64, auth: u64, dest: u64, mint: u64, vault: u64
     xcall(core_id(), s, 9, 1)
 }
 
-// Core op 8 DepositInsurance от auth из его токен-аккаунта
+// Core op 8 DepositInsurance from auth out of its token account
 fn core_deposit_ins(dex: u64, mkt: u64, auth: u64, src: u64, mint: u64, vault: u64, tokp: u64, amount: u64) -> u64 {
     store_u8(X_DATA, 8);
     store_u64(X_DATA + 1, amount);
@@ -941,9 +941,9 @@ fn core_deposit_ins(dex: u64, mkt: u64, auth: u64, src: u64, mint: u64, vault: u
     xcall(core_id(), 7, 9, 1)
 }
 
-// ================================================================ op 8 Liquidate (кипер)
-// [keeper S, cfg, mcfg, core, dex W, core_mkt W, victim W, auth_tok W, mint, vault W, tokProg, house W, auth, (рынки...)]
-// data [8, mode u8 (1 = house забирает позицию, 0 = банкротство/ADL), qty u64 (0 = вся нога)]
+// ================================================================ op 8 Liquidate (keeper)
+// [keeper S, cfg, mcfg, core, dex W, core_mkt W, victim W, auth_tok W, mint, vault W, tokProg, house W, auth, (markets...)]
+// data [8, mode u8 (1 = house takes over the position, 0 = bankruptcy/ADL), qty u64 (0 = whole leg)]
 fn liquidate(n: u64) -> u64 {
     if n < 13 { return E_KEYS; }
     let l = load_cfg(1);
@@ -991,7 +991,7 @@ fn liquidate(n: u64) -> u64 {
     seeds_auth();
     let r = xcall(core_id(), s, 10, if mode == 1 { 1 } else { 0 });
     if r != 0 { return r; }
-    // комиссия ликвидации (пришла на auth_tok) -> в страховой фонд рынка
+    // liquidation fee (arrived on auth_tok) goes to the market's insurance fund
     let fee = tok_amount(7) - before;
     if fee > 0 {
         return core_deposit_ins(4, 5, 12, 7, 8, 9, 10, fee);
@@ -999,12 +999,12 @@ fn liquidate(n: u64) -> u64 {
     0
 }
 
-// Ликвидация, когда house стоит против жертвы (обычный случай: house = контрагент всех сделок).
-// Core op 12 mode 1 требует, чтобы ликвидатор принимал позицию той же стороны, поэтому rc сам
-// проверяет условие ликвидации Core (eq = free + legLocked + posPnl < legMm после refresh, оракул свежий)
-// и закрывает ногу встречной сделкой с house по марку (Core op 11 mode 4, без спреда), затем берёт
-// комиссию ликвидации liqFeeBps с портфеля жертвы (Core op 7 на auth_tok) и кладёт её в фонд (op 8).
-// Аккаунты как у op 8 Liquidate.
+// Liquidation when the house is the victim's counterparty (the normal case: house = counterparty of all trades).
+// Core op 12 mode 1 requires the liquidator to take a position on the same side, so rc itself
+// checks Core's liquidation condition (eq = free + legLocked + posPnl < legMm after refresh, fresh oracle)
+// and closes the leg with an opposite trade against the house at the mark (Core op 11 mode 4, no spread), then takes
+// the liquidation fee liqFeeBps from the victim's portfolio (Core op 7 to auth_tok) and puts it into the fund (op 8).
+// Accounts as in op 8 Liquidate.
 const LG_POS_PNL: u64 = 64;
 const LG_CMM: u64 = 72;
 const LG_LOCKED: u64 = 96;
@@ -1017,7 +1017,7 @@ fn liquidate_vs_house(n: u64, m: u64, vraw: u64, vlong: bool) -> u64 {
     if load_u8(mk.wrapping_add(MK_STATUS)) != 0 { return R_CLOSING; }
     let last = ld(mk, MK_LAST_ORACLE);
     if cur > last && cur - last > ld(mk, MK_MAX_STALE) { return R_STALE; }
-    // 1) Core op 10 RefreshLeg жертвы (рассчитать PnL до текущего K)
+    // 1) Core op 10 RefreshLeg of the victim (PnL up to the current K)
     store_u8(X_DATA, 10);
     xa(0, 4, true, false);
     xa(1, 5, true, false);
@@ -1038,7 +1038,7 @@ fn liquidate_vs_house(n: u64, m: u64, vraw: u64, vlong: bool) -> u64 {
     let lock = ld(lp, LG_LOCKED);
     let eq = free + lock + ld(lp, LG_POS_PNL);
     if !(eq < ld(lp, LG_CMM)) { return 116; } // Core healthy
-    // 2) закрыть по марку: эффективный размер ноги
+    // 2) close at the mark: effective leg size
     let raw_b = ld(lp, LG_RAW);
     let oi = if vlong { ld(mk, MK_OI_L) } else { ld(mk, MK_OI_S) };
     let raws = if vlong { ld(mk, MK_RAW_L) } else { ld(mk, MK_RAW_S) };
@@ -1050,7 +1050,7 @@ fn liquidate_vs_house(n: u64, m: u64, vraw: u64, vlong: bool) -> u64 {
     store_u64(X_DATA + 10, 0);
     xa(0, 4, true, false);
     xa(1, 5, true, false);
-    // покупатель = house, если жертва в лонге (house выкупает лонг)
+    // buyer = house if the victim is long (the house buys the long)
     if vlong { xa(2, 11, true, false); } else { xa(2, 6, true, false); }
     xa(3, 12, false, true);
     if vlong { xa(4, 6, true, false); } else { xa(4, 11, true, false); }
@@ -1061,7 +1061,7 @@ fn liquidate_vs_house(n: u64, m: u64, vraw: u64, vlong: bool) -> u64 {
     let r1 = xcall(core_id(), k - 7, 18, 1);
     if r1 != 0 { return r1; }
     if vraw > 0 && leg_pos(dat(6), mid).0 != 0 { return R_BAD_PARAMS; }
-    // 3) комиссия ликвидации с остатка жертвы
+    // 3) liquidation fee from the victim's remainder
     let notional = mdiv(q, ld(mk, MK_MARK), 1_000_000);
     let fee = min64(mdiv(notional, ld(mk, MK_LIQ_FEE), BPS), ld(dat(6), PF_CAP));
     if fee > 0 {
@@ -1087,7 +1087,7 @@ fn core_claim(dex: u64, mkt: u64, auth: u64, mint: u64, vault: u64, dest: u64, t
     xcall(core_id(), 7, 9, 1)
 }
 
-// ================================================================ op 9 ClaimFees (любой подписант)
+// ================================================================ op 9 ClaimFees (any signer)
 // [cranker S, cfg, mcfg, core, dex W, core_mkt W, auth, mint, vault W, creator_tok W, platform_tok W, auth_tok W, tokProg]
 fn claim_fees(n: u64) -> u64 {
     if n < 13 { return E_KEYS; }
@@ -1101,7 +1101,7 @@ fn claim_fees(n: u64) -> u64 {
     if !key_eq(key(4), m.wrapping_add(MC_DEX)) || !key_eq(key(5), m.wrapping_add(MC_CORE_MKT)) { return R_BAD_PARAMS; }
     let ca = check_auth(6);
     if ca != 0 { return ca; }
-    // доля создателя: получателю MC_FEE_TO, если задан, иначе создателю
+    // creator share: to MC_FEE_TO if set, else to the creator
     let fee_to = if zero32(m.wrapping_add(MC_FEE_TO)) { m.wrapping_add(MC_CREATOR) } else { m.wrapping_add(MC_FEE_TO) };
     if !is_token_prog_owned(9) || !tok_owner_is(9, fee_to) { return R_BAD_DEST; }
     if !is_token_prog_owned(10) || !tok_owner_is(10, cfg_dat().wrapping_add(CF_PLATFORM)) { return R_BAD_DEST; }
@@ -1109,7 +1109,7 @@ fn claim_fees(n: u64) -> u64 {
     let avail = ld(dat(5), MK_REWARD);
     if avail == 0 { return 0; }
     let c = cfg_dat();
-    // повышенная доля (флаг Pro): надбавка из tcfg (аккаунт 13 обязателен), за счёт доли платформы
+    // boosted share (Pro flag): boost from tcfg (account 13 required), out of the platform share
     let mut bonus: u64 = 0;
     if (load_u8(m.wrapping_add(MC_FLAGS)) & MF_BOOST) != 0 {
         if n < 14 { return E_KEYS; }
@@ -1137,9 +1137,9 @@ fn claim_fees(n: u64) -> u64 {
     0
 }
 
-// ================================================================ op 10 SetMarket (админ; часть полей и создатель)
+// ================================================================ op 10 SetMarket (admin; some fields also the creator)
 // [signer S, cfg, mcfg W]  data [10, field u8, value u64]
-//   0 paused | 1 closing (админ или создатель) | 2 start_lev | 3 max_lev (<= исходного im) | 4 ins_per_lev
+//   0 paused | 1 closing (admin or creator) | 2 start_lev | 3 max_lev (<= original im) | 4 ins_per_lev
 //   5 thin_liq | 6 thin_lev | 7 spread | 8 skew | 9 depth | 10 fund_k
 fn set_market(n: u64) -> u64 {
     if n < 3 { return E_KEYS; }
@@ -1152,9 +1152,9 @@ fn set_market(n: u64) -> u64 {
     let v = load_u64(ix_data().wrapping_add(2));
     let admin = is_admin(0);
     let creator = signer(0) && key_eq(key(0), m.wrapping_add(MC_CREATOR));
-    // 11 флаг повышенной доли (админ или аттестатор, tcfg = аккаунт 3)
-    // 12 получатель доли создателя, data [10, 12, pubkey(32)]: админ; аттестатор только для рынков,
-    //    созданных платформой (creator == cfg.platform)
+    // 11 boosted share flag (admin or attestor, tcfg = account 3)
+    // 12 creator share recipient, data [10, 12, pubkey(32)]: admin; the attestor only for markets
+    //    created by the platform (creator == cfg.platform)
     if f == 11 || f == 12 {
         let att = n >= 4 && is_attestor(0, 3);
         if f == 11 {
@@ -1189,7 +1189,7 @@ fn set_market(n: u64) -> u64 {
     R_BAD_PARAMS
 }
 
-// ================================================================ op 11 HouseWithdraw (создатель или админ)
+// ================================================================ op 11 HouseWithdraw (creator or admin)
 // [signer S, cfg, mcfg, core, dex W, house W, auth, dest W, mint, vault W, tokProg, core_mkt]  data [11, amount]
 fn house_withdraw(n: u64) -> u64 {
     if n < 12 { return E_KEYS; }
@@ -1204,16 +1204,16 @@ fn house_withdraw(n: u64) -> u64 {
     if !key_eq(key(4), m.wrapping_add(MC_DEX)) || !key_eq(key(5), m.wrapping_add(MC_HOUSE)) || !key_eq(key(11), m.wrapping_add(MC_CORE_MKT)) { return R_BAD_PARAMS; }
     let ca = check_auth(6);
     if ca != 0 { return ca; }
-    // деньги house принадлежат создателю рынка: только на его токен-аккаунт
+    // house money belongs to the market creator: only to the creator's token account
     if !is_token_prog_owned(7) || !tok_owner_is(7, m.wrapping_add(MC_CREATOR)) { return R_BAD_DEST; }
     core_withdraw(4, 5, 6, 7, 8, 9, 10, 11, n, ixd64(1))
 }
 
-// ================================================================ op 12 CloseMarket (после Resolved в Core)
+// ================================================================ op 12 CloseMarket (after Resolved in Core)
 // [signer S, cfg W, mcfg W, core, dex W, core_mkt W, house W, auth, creator W, creator_tok W, mint, vault W, tokProg]
-//   1) Core op 17 ClaimResolved для house (если есть нога), 2) вывод капитала house создателю,
-//   3) Core op 19 закрыть house -> рента создателю, 4) Core op 19 закрыть Market, если он пуст,
-//   5) закрыть mcfg -> рента создателю.
+//   1) Core op 17 ClaimResolved for the house (if it has a leg), 2) house capital back to the creator,
+//   3) Core op 19 close the house, rent to the creator, 4) Core op 19 close the Market if it is empty,
+//   5) close mcfg, rent to the creator.
 fn close_market(n: u64) -> u64 {
     if n < 13 { return E_KEYS; }
     let l = load_cfg(1);
@@ -1232,7 +1232,7 @@ fn close_market(n: u64) -> u64 {
     let mk = dat(5);
     if load_u8(mk.wrapping_add(MK_STATUS)) != 2 { return R_CLOSING; }
     let mid = ld(m, MC_MID);
-    // 1) ClaimResolved (op 17: [dex W, mkt W, pfl W]) при наличии ноги
+    // 1) ClaimResolved (op 17: [dex W, mkt W, pfl W]) if there is a leg
     let h = dat(6);
     if dlen(6) == PFL_SIZE {
         let mut has_leg = false;
@@ -1250,7 +1250,7 @@ fn close_market(n: u64) -> u64 {
             let r = xcall(core_id(), 3, 1, 0);
             if r != 0 { return r; }
         }
-        // 2) вывод всего капитала house
+        // 2) withdraw all house capital
         let cap = ld(h, PF_CAP);
         if cap > 0 {
             let r = core_withdraw(4, 6, 7, 9, 10, 11, 12, n, n, cap);
@@ -1265,7 +1265,7 @@ fn close_market(n: u64) -> u64 {
         let r3 = xcall(core_id(), 3, 1, 1);
         if r3 != 0 { return r3; }
     }
-    // 4) закрыть Market Core, если всё выведено (иначе остаётся: например, DEAD_INS_SHARES в фонде)
+    // 4) close the Core Market if everything is withdrawn (else it stays: e.g. DEAD_INS_SHARES in the fund)
     if ld(mk, MK_INS) == 0 && ld(mk, MK_REWARD) == 0 && dlen(5) == 464 {
         store_u8(X_DATA, 19);
         xa(0, 5, true, false);
@@ -1275,7 +1275,7 @@ fn close_market(n: u64) -> u64 {
         let r4 = xcall(core_id(), 3, 1, 1);
         if r4 != 0 { return r4; }
     }
-    // 5) закрыть mcfg
+    // 5) close mcfg
     let lamv = lam(2);
     set_lam(8, lam(8) + lamv);
     set_lam(2, 0);
@@ -1290,7 +1290,7 @@ fn zero_words8(p: u64, n: u64) {
 }
 
 // ================================================================ op 13 CloseTrader
-// [user S W, cfg, core, dex, trader W, auth]  data [13] (портфель пуст: Core op 19 проверит)
+// [user S W, cfg, core, dex, trader W, auth]  data [13] (portfolio empty: Core op 19 checks it)
 fn close_trader(n: u64) -> u64 {
     if n < 6 { return E_KEYS; }
     let l = load_cfg(1);
@@ -1311,8 +1311,8 @@ fn close_trader(n: u64) -> u64 {
     xcall(core_id(), 3, 1, 1)
 }
 
-// ================================================================ op 14 Sweep (админ): токены с auth_tok админу
-// [admin S, cfg, auth, auth_tok W, dest W, mint, tokProg]  data [14, amount (0 = всё)]
+// ================================================================ op 14 Sweep (admin): tokens from auth_tok to the admin
+// [admin S, cfg, auth, auth_tok W, dest W, mint, tokProg]  data [14, amount (0 = all)]
 fn sweep(n: u64) -> u64 {
     if n < 7 { return E_KEYS; }
     let l = load_cfg(1);
@@ -1344,10 +1344,10 @@ fn sweep(n: u64) -> u64 {
     invoke_signed(X_IX, X_INFOS, 5, X_SIGNERS, 1)
 }
 
-// ================================================================ op 15 SetTier (админ)
+// ================================================================ op 15 SetTier (admin)
 // [admin S W, cfg, tcfg W (PDA ["tier"]), sys]  data [15, attestor(32), max_disc_bps u16, boost_bps u16]
-// Аттестатор (ключ бэкенда) подписывает сделки со скидкой тира (не выше max_disc) и ставит флаг
-// повышенной доли создателя (boost берётся из доли платформы, не больше её).
+// The attestor (backend key) signs trades with a tier discount (at most max_disc) and sets the
+// boosted creator share flag (the boost comes out of the platform share, never more than it).
 fn set_tier(n: u64) -> u64 {
     if n < 4 { return E_KEYS; }
     let l = load_cfg(1);

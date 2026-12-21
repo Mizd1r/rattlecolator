@@ -1,111 +1,111 @@
-# 2026-12-21T01:47:09Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 09db014c0c45933e; 
+# 2026-12-21T02:07:43Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 58417060708530e9; 
 OK   rc InitConfig
-OK   USDC mainnet с freeze authority: InitDex ок
-OK   чужой минт с freeze authority: InitDex отклонён
-OK   SOL/USD Pyth: rc InitDex (Core op 0, Dex на минт)
+OK   mainnet USDC with freeze authority: InitDex ok
+OK   other mint with freeze authority: InitDex rejected
+OK   SOL/USD Pyth: rc InitDex (Core op 0, Dex per mint)
 OK   SOL/USD Pyth: rc CreateMarket (Core op 2 + house op 5)
-OK   создатель: ins InitPool
-OK   создатель: депозит 300000000 в страховой фонд (ins op 1 -> Core op 8)
-OK   house-капитал 500 USDC (Core op 6)
-OK   крэнк SOL/USD
-OK   марк = цена Pyth в единицах Core (usd*1e6)
-OK   rc InitTrader (портфель PDA, владелец auth)
-OK   A: залог 100 USDC (Core op 6)
-OK   A: лонг 1 SOL
-OK   A: нога лонг 1 SOL в Core
-OK   house стал шортом 1 SOL (контрагент)
-OK   марк догнал цену +3% по шагам
-OK   крэнк дважды в одном слоте: второй ок без 126, марк тот же
-OK   A: закрыть лонг
-OK   A: позиция закрыта
-OK   A: PnL лонга положительный (~+1.8 USDC минус спред и комиссии)
-     A: капитал 100000000 -> 101605172
-OK   A: шорт 1 SOL
-OK   A: нога шорт
-OK   A: закрыть шорт
-OK   A: PnL шорта положительный
-OK   лимит цены: покупка с лимитом = марк отклоняется (спред) 6008
-OK   A: лонг 2 SOL для фандинга
-OK   крэнк с фандингом
-OK   крэнк с фандингом
-OK   крэнк с фандингом
-OK   крэнк с фандингом
-OK   крэнк с фандингом
-OK   фандинг: K лонгов упал, K шортов вырос (лонги платят house)
-OK   A: закрыть лонг после фандинга
-     A: капитал до/после закрытия с фандингом 96250469 -> 102170503
-OK   rc InitTrader (портфель PDA, владелец auth)
-OK   B: залог 20 USDC (Core op 6)
-OK   B: 1.5 SOL (~88 USDC, 4.4x) отклонено лимитом плеча 6007
-OK   B: 1.2 SOL (~3.6x) проходит
-OK   админ: пауза рынка
-OK   пауза: открыть позицию нельзя 6002
-OK   пауза: уменьшить позицию можно
-OK   пауза: вывод залога работает
-OK   админ: снять паузу
-OK   не админ не ставит паузу 6001
-OK   ликвидация B: house забрал позицию (Core op 12 mode 1 через rc)
-OK   B после ликвидации без позиции
-OK   комиссия ликвидации ушла в страховой фонд
-OK   ClaimFees (кипер)
-OK   комиссии 633182: создателю 40%
-OK   комиссии: платформе 20%
-OK   комиссии: фонду 40% (Market.insurance)
-OK   rewardAccrued = 0 после раздачи
-OK   SetTier: не админ 6001
-OK   SetTier: админ создал tcfg (аттестатор, макс. скидка 50%, надбавка 10%)
-OK   SetTier: повторно обновляет
-OK   крэнк перед сделками со скидкой
-OK   сделка со скидкой 25% (подпись аттестатора)
-OK   возврат 2142 = 25% комиссии трейдера (половина 17142: комиссию платят обе стороны)
-OK   скидка выше потолка tcfg 6009
-OK   чужой аттестатор 6001
-OK   возврат на чужой токен-аккаунт 6010
-OK   закрытие без скидки (старый формат op 5) работает
-OK   флаг надбавки: не аттестатор 6001
-OK   флаг надбавки ставит аттестатор
-OK   ClaimFees с флагом без tcfg отклонён
-OK   ClaimFees с надбавкой
-OK   надбавка: создателю 50% от 15000, платформе 10%
-OK   получатель доли: аттестатор на рынке не платформы 6001
-OK   получатель доли: аттестатор задал получателя доли для рынка платформы
-OK   крэнк
-OK   ClaimFees на токен-аккаунт бывшего создателя 6010
-OK   ClaimFees: доля 17142 ушла получателю
-OK   админ снимает флаг надбавки
-OK   LP: депозит 100000000 в страховой фонд (ins op 1 -> Core op 8)
-OK   LP: запрос вывода в очередь
-OK   LP: отмена запроса
-OK   LP: повторный запрос
-OK   LP: вывод до созревания отклонён (513)
-OK   LP: вывод после задержки
-     LP: внёс 100 USDC, вывел 99999999
-OK   LP: получил не меньше ~внесённого (доля комиссий/ликвидаций)
-OK   MEME/SOL PumpSwap: rc InitDex (Core op 0, Dex на минт)
+OK   creator: ins InitPool
+OK   creator: deposit 300000000 into the insurance fund (ins op 1, Core op 8)
+OK   house capital 500 USDC (Core op 6)
+OK   crank SOL/USD
+OK   mark = Pyth price in Core units (usd*1e6)
+OK   rc InitTrader (portfolio PDA, owner auth)
+OK   A: collateral 100 USDC (Core op 6)
+OK   A: long 1 SOL
+OK   A: long 1 SOL leg in Core
+OK   house became short 1 SOL (counterparty)
+OK   mark caught up with the +3% price in steps
+OK   crank twice in one slot: the second is ok without 126, same mark
+OK   A: close long
+OK   A: position closed
+OK   A: long PnL positive (~+1.8 USDC minus spread and fees)
+     A: capital 100000000 -> 101605172
+OK   A: short 1 SOL
+OK   A: short leg
+OK   A: close short
+OK   A: short PnL positive
+OK   price limit: a buy limited at the mark is rejected (spread) 6008
+OK   A: long 2 SOL for funding
+OK   crank with funding
+OK   crank with funding
+OK   crank with funding
+OK   crank with funding
+OK   crank with funding
+OK   funding: longs' K fell, shorts' K rose (longs pay the house)
+OK   A: close long after funding
+     A: capital before/after the close with funding 96250469 -> 102170503
+OK   rc InitTrader (portfolio PDA, owner auth)
+OK   B: collateral 20 USDC (Core op 6)
+OK   B: 1.5 SOL (~88 USDC, 4.4x) rejected by the leverage limit 6007
+OK   B: 1.2 SOL (~3.6x) passes
+OK   admin: pause the market
+OK   pause: opening a position is refused 6002
+OK   pause: reducing a position works
+OK   pause: withdrawing collateral works
+OK   admin: unpause
+OK   a non-admin cannot pause 6001
+OK   liquidation of B: the house took the position (Core op 12 mode 1 via rc)
+OK   B has no position after liquidation
+OK   liquidation fee went to the insurance fund
+OK   ClaimFees (keeper)
+OK   fees 633182: 40% to the creator
+OK   fees: 20% to the platform
+OK   fees: 40% to the fund (Market.insurance)
+OK   rewardAccrued = 0 after distribution
+OK   SetTier: not admin 6001
+OK   SetTier: admin created tcfg (attestor, max discount 50%, boost 10%)
+OK   SetTier: repeat updates it
+OK   crank before discounted trades
+OK   trade with a 25% discount (attestor signature)
+OK   refund 2142 = 25% of the trader's fee (half of 17142: both sides pay the fee)
+OK   discount above the tcfg cap 6009
+OK   foreign attestor 6001
+OK   refund to a foreign token account 6010
+OK   close without a discount (old op 5 format) works
+OK   boost flag: not the attestor 6001
+OK   boost flag set by the attestor
+OK   ClaimFees with the flag but without tcfg is rejected
+OK   ClaimFees with the boost
+OK   boost: 50% of 15000 to the creator, 10% to the platform
+OK   share recipient: attestor on a non-platform market 6001
+OK   share recipient: the attestor set the recipient for a platform market
+OK   crank
+OK   ClaimFees to the former creator's token account 6010
+OK   ClaimFees: share 17142 went to the recipient
+OK   admin clears the boost flag
+OK   LP: deposit 100000000 into the insurance fund (ins op 1, Core op 8)
+OK   LP: withdrawal request queued
+OK   LP: request cancelled
+OK   LP: request again
+OK   LP: withdrawal before maturity rejected (513)
+OK   LP: withdrawal after the delay
+     LP: deposited 100 USDC, withdrew 99999999
+OK   LP: got back at least ~the deposit (share of fees/liquidations)
+OK   MEME/SOL PumpSwap: rc InitDex (Core op 0, Dex per mint)
 OK   MEME/SOL PumpSwap: rc CreateMarket (Core op 2 + house op 5)
-OK   создатель MEME: ins InitPool
-OK   создатель MEME: депозит 1000000000000 в страховой фонд (ins op 1 -> Core op 8)
+OK   creator MEME: ins InitPool
+OK   creator MEME: deposit 1000000000000 into the insurance fund (ins op 1, Core op 8)
 OK   house MEME (Core op 6)
-OK   крэнк MEME по пулу
-OK   цена MEME = сырых токенов за лампорт * 1e6 = 1e10
-OK   rc InitTrader (портфель PDA, владелец auth)
-OK   трейдер: залог 10M MEME (Core op 6)
-OK   MEME: лонг токена (шорт рынка SOL-в-MEME) проходит
-OK   MEME: тонкий пул (<100 SOL) режет плечо до 2x: 2.75x отклонено 6007
-OK   создатель: закрыть рынок (closing)
-OK   closing: крэнк отклонён 6011
-OK   Core op 14 StartWindDown (оракул устарел)
+OK   crank MEME from the pool
+OK   MEME price = raw tokens per lamport * 1e6 = 1e10
+OK   rc InitTrader (portfolio PDA, owner auth)
+OK   trader: collateral 10M MEME (Core op 6)
+OK   MEME: long the token (short the SOL-in-MEME market) passes
+OK   MEME: thin pool (<100 SOL) caps leverage at 2x: 2.75x rejected 6007
+OK   creator: close the market (closing)
+OK   closing: crank rejected 6011
+OK   Core op 14 StartWindDown (oracle stale)
 OK   Core op 16 ResolveMarket
-OK   трейдер вывел весь залог после resolve
-OK   CloseTrader: рента портфеля вернулась трейдеру
-OK   трейдер вывел весь залог после resolve
-OK   CloseTrader: рента портфеля вернулась трейдеру
-OK   создатель: запрос вывода фонда
-OK   создатель: вывод фонда
+OK   trader withdrew all collateral after resolve
+OK   CloseTrader: portfolio rent returned to the trader
+OK   trader withdrew all collateral after resolve
+OK   CloseTrader: portfolio rent returned to the trader
+OK   creator: fund withdrawal request
+OK   creator: fund withdrawal
 OK   rc CloseMarket
-OK   house-капитал вернулся создателю
-OK   рента house + mcfg вернулась создателю
-OK   mcfg закрыт
-     Market Core: insurance остаток 1003 (DEAD_INS_SHARES), lamports 1524400
+OK   house capital returned to the creator
+OK   house + mcfg rent returned to the creator
+OK   mcfg closed
+     Core Market: insurance remainder 1003 (DEAD_INS_SHARES), lamports 1524400
 
-ИТОГ rc_e2e: 104 ок, 0 провалов
+TOTAL rc_e2e: 104 ok, 0 failed

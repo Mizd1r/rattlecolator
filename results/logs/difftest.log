@@ -1,20 +1,16 @@
-# difftest 2026-12-21T01:47:51Z
-# A ins.so        4a80c2449250328e98c8afc2246a4c95177485d36c9a83dd10ce1842b315516a  (build/ins.so)
-# B insFull.so    92e2b3f84aa5c09c21179f168c186fe6e0d2b66c02cdb0d81c36c78571c44a7d  (ELF toly, antt nf insFullElf)
-# core_echo.so    4eb494e6e3e696cdb5d0fef33a228fc38677ee5f5c06cab0774e7cab0fb04436
-# core_stub.so    09db014c0c45933e6892861e939cc3aa8ae655e7a1d830a68a9719db99df9830
-# antt            668f33e838b2f412dab6f5900074d7b57561d606b9707d37908b50121ebcfca7
+# difftest 2026-12-21T02:07:45Z
+# A ins.so     4a80c2449250328e98c8afc2246a4c95177485d36c9a83dd10ce1842b315516a
+# B insFull.so 92e2b3f84aa5c09c21179f168c186fe6e0d2b66c02cdb0d81c36c78571c44a7d (toly's ELF)
+# vault.so     ff546fdd63c1399e4923e2016523c716b64f2bd5ffb643f15792eb89ca92373f
 # toly percolator-rattle 1c1f9414541822e4005f729cf5f044ca0394d94e, svm-antt 0257302fc7e4acd4704ca69f3fd8af4973deaf75, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
-# rattlec 109dccc01e11351735b1d96b33fba8f4c6960118
-# модель: perc.Ins.Module.dispatch + svm.Runtime.Tx.run, Core = dt.Echo.coreEcho (tests/difftest/model)
 
-## 1. одиночные случайные векторы: A против B и против модели M
+## 1. random single vectors: A vs B and A vs model
 # difftest: n=20000 seed=20261220 lamports_per_byte=2575
-# A = build/ins.so (sha256 в results/logs/difftest.log шапке), B = insFull.so (toly), coreEcho = build/core_echo.so
-# LiteSVM: 40000 прогонов за 227.5 с
-# модель: 18718 векторов в 749 файлах, antt nf за 41.7 с
+# A = build/ins.so (sha256 in the results/logs/difftest.log header), B = insFull.so (toly), coreEcho = build/core_echo.so
+# LiteSVM: 40000 runs in 240.5 s
+# model: 18718 vectors in 749 files, antt nf in 50.3 s
 
-# по операциям: векторов | успешных у A | A=B (+известных) / расх. | в модели | A=M (+известных) / расх.
+# per operation: vectors | ok at A | A=B (+known) / mism. | in model | A=M (+known) / mism.
 op0      661 | ok   339 | A=B    661 (+0) / 0 | M      1 | A=M      1 (+0) / 0
 op0b     624 | ok   273 | A=B    624 (+0) / 0 | M      2 | A=M      2 (+0) / 0
 op1     2557 | ok  1321 | A=B   2557 (+0) / 0 | M   2557 | A=M   2557 (+0) / 0
@@ -28,14 +24,14 @@ op4b    1413 | ok   632 | A=B   1413 (+0) / 0 | M   1413 | A=M   1413 (+0) / 0
 op5      966 | ok   732 | A=B    966 (+0) / 0 | M    966 | A=M    966 (+0) / 0
 op5b    1009 | ok   765 | A=B   1009 (+0) / 0 | M   1009 | A=M   1009 (+0) / 0
 op?      602 | ok     0 | A=B    602 (+0) / 0 | M    602 | A=M    602 (+0) / 0
-ВСЕГО  20000 | ok  9632 | A=B  20000 (+0) / 0 | M  18718 | A=M  18696 (+22) / 0
-# для справки: ELF toly против модели toly совпал на 18696 из 18718
+TOTAL  20000 | ok  9632 | A=B  20000 (+0) / 0 | M  18718 | A=M  18696 (+22) / 0
+# for reference: toly's ELF vs toly's model agreed on 18696 of 18718
 
-# известные отличия (объяснены, не ошибки):
-       9  A/M: Withdraw с выплатой, сиды пула (kind, mkt, cooldown, delay, bump из данных пула) не дают ключ пула: рантайм отклоняет подпись PDA в CPI (PrivilegeEscalation); svm.Cpi.invoke в модели подписи не проверяет; ELF toly ведёт себя как A
-      13  A/M: Withdraw с выплатой, сиды пула (kind, mkt, cooldown, delay, bump из данных пула) не дают ключ пула: рантайм отклоняет подпись PDA в CPI (ProgramFailedToComplete); svm.Cpi.invoke в модели подписи не проверяет; ELF toly ведёт себя как A
+# known differences (explained, not bugs):
+       9  A/M: Withdraw with payout, pool seeds (kind, mkt, cooldown, delay, bump from the pool data) do not give the pool key: the runtime rejects the PDA signature in the CPI (PrivilegeEscalation); svm.Cpi.invoke in the model does not check signatures; toly's ELF behaves like A
+      13  A/M: Withdraw with payout, pool seeds (kind, mkt, cooldown, delay, bump from the pool data) do not give the pool key: the runtime rejects the PDA signature in the CPI (ProgramFailedToComplete); svm.Cpi.invoke in the model does not check signatures; toly's ELF behaves like A
 
-# исходы у A (покрытие): операция, исход, число
+# outcomes at A (coverage): operation, outcome, count
   op0   Custom(1)                                41
   op0   Custom(100)                              40
   op0   Custom(103)                              91
@@ -237,14 +233,14 @@ op?      602 | ok     0 | A=B    602 (+0) / 0 | M    602 | A=M    602 (+0) / 0
   op?   Custom(123)                              474
   op?   InvalidInstructionData                   128
 
-# расхождения: 0
+# mismatches: 0
 
-ИТОГ: 20000 векторов, A/B расхождений 0, A/M расхождений 0 (сверено с моделью 18718), 0 расхождений
+TOTAL: 20000 vectors, A/B mismatches 0, A/M mismatches 0 (compared with the model 18718), 0 mismatches
 
-## 2. сценарии с настоящей Core-заглушкой и SPL Token: A против B после каждого шага
+## 2. scenarios with the Core stub and SPL Token: A vs B after every step
 # difftest_flow: flows=1000 steps=40 seed=20261220; A=build/ins.so B=insFull.so (toly) Core=build/core_stub.so
 
-# исходы у A (покрытие): шаг, исход, число
+# outcomes at A (coverage): step, outcome, count
   cancel      Custom(100)                              497
   cancel      IllegalOwner                             4
   cancel      ok                                       2084
@@ -281,36 +277,35 @@ op?      602 | ok     0 | A=B    602 (+0) / 0 | M    602 | A=M    602 (+0) / 0
   withdraw    IllegalOwner                             164
   withdraw    ok                                       3501
 
-# расхождения: 0
+# mismatches: 0
 
-ИТОГ: 1000 сценариев, 37021 шагов, совпало 37021, известных 0, расхождений 0
+TOTAL: 1000 scenarios, 37021 steps, matched 37021, known 0, mismatches 0
 
-## 3. Vault (ops 5/6/9): vault.so против модели toly perc.Vault.Module (ELF toly для Vault нет)
-# vault.so ff546fdd63c1399e4923e2016523c716b64f2bd5ffb643f15792eb89ca92373f; окружение NAV (loadFreshPvNav, в модели toly параметр) = плоский портфель, tests/difftest/model/src/VaultH.antt
+## 3. vault.so vs perc.Vault.Module
 # difftest: n=20000 seed=20261220 lamports_per_byte=2575
-# A = build/vault.so (sha256 в results/logs/difftest.log шапке), B = build/vault.so, coreEcho = build/core_echo.so
-# режим Vault: A = vault.so против модели perc.Vault.Module (B = повтор A, ELF toly для Vault нет)
-# LiteSVM: 40000 прогонов за 224.1 с
-# модель: 20000 векторов в 800 файлах, antt nf за 54.5 с
+# A = build/vault.so (sha256 in the results/logs/difftest.log header), B = build/vault.so, coreEcho = build/core_echo.so
+# Vault mode: A = vault.so vs model perc.Vault.Module (B = repeat of A, no toly ELF for the Vault)
+# LiteSVM: 40000 runs in 252.8 s
+# model: 20000 vectors in 800 files, antt nf in 58.2 s
 
-# по операциям: векторов | успешных у A | A=B (+известных) / расх. | в модели | A=M (+известных) / расх.
+# per operation: vectors | ok at A | A=B (+known) / mism. | in model | A=M (+known) / mism.
 vop5    7033 | ok  2995 | A=B   7033 (+0) / 0 | M   7033 | A=M   6993 (+39) / 1
 vop6    3940 | ok  2576 | A=B   3940 (+0) / 0 | M   3940 | A=M   3935 (+5) / 0
 vop9    8449 | ok  3053 | A=B   8449 (+0) / 0 | M   8449 | A=M   8297 (+152) / 0
 vop?     578 | ok     0 | A=B    578 (+0) / 0 | M    578 | A=M    578 (+0) / 0
-ВСЕГО  20000 | ok  8624 | A=B  20000 (+0) / 0 | M  20000 | A=M  19803 (+196) / 1
-# для справки: ELF toly против модели toly совпал на 19803 из 20000
+TOTAL  20000 | ok  8624 | A=B  20000 (+0) / 0 | M  20000 | A=M  19803 (+196) / 1
+# for reference: toly's ELF vs toly's model agreed on 19803 of 20000
 
-# известные отличия (объяснены, не ошибки):
-      35  A/M: Vault op 5: writable(vault) проверяется сразу после alias (Lean e37bfd9, Query.Update2), в модели toly (f216be7) позже
-       4  A/M: Vault op 5: дубликаты аккаунтов раньше длины данных (Lean e37bfd9 Update2), в модели toly (f216be7) длина данных первой
-       5  A/M: Vault op 6: writable(vault) проверяется сразу после alias (Lean e37bfd9, Query.Update2), в модели toly (f216be7) позже
-      69  A/M: Vault op 9: рантайм отклоняет CPI в Core op 7 (PrivilegeEscalation): аккаунт CPI не writable или vaultAuthPda не PDA ["pvlt", vault, bump]; svm.Cpi.invoke в модели привилегии не проверяет
-       8  A/M: Vault op 9: рантайм отклоняет CPI в Core op 7 (ProgramFailedToComplete): аккаунт CPI не writable или vaultAuthPda не PDA ["pvlt", vault, bump]; svm.Cpi.invoke в модели привилегии не проверяет
-      72  A/M: Vault op 9: точные размеры Dex (136) и портфеля (976), InvalidAccountData (Lean 38314b3 «Guard short-account reads»); в модели toly (f216be7) их нет, короткий аккаунт = AccountDataTooSmall
-       3  A/M: Vault op 9: хвостовой аккаунт рынка дублирует более ранний, 109: Lean appendTrailReadonlyLoop делает requireNonDup (и в f216be7, и в 2899161), в модели toly хвост берётся из env.trail без этой проверки (пропуск модели)
+# known differences (explained, not bugs):
+       4  A/M: Vault op 5: account duplicates before the data length (Lean e37bfd9 Update2), data length first in toly's model (f216be7)
+      35  A/M: Vault op 5: writable(vault) is checked right after alias (Lean e37bfd9, Query.Update2), later in toly's model (f216be7)
+       5  A/M: Vault op 6: writable(vault) is checked right after alias (Lean e37bfd9, Query.Update2), later in toly's model (f216be7)
+       3  A/M: Vault op 9: a trailing market account duplicates an earlier one, 109: Lean appendTrailReadonlyLoop does requireNonDup (in both f216be7 and 2899161), toly's model takes the trail from env.trail without this check (model gap)
+      72  A/M: Vault op 9: exact Dex (136) and portfolio (976) sizes, InvalidAccountData (Lean 38314b3 "Guard short-account reads"); absent in toly's model (f216be7), a short account = AccountDataTooSmall
+      69  A/M: Vault op 9: the runtime rejects the CPI into Core op 7 (PrivilegeEscalation): a CPI account not writable or vaultAuthPda not the PDA ["pvlt", vault, bump]; svm.Cpi.invoke in the model does not check privileges
+       8  A/M: Vault op 9: the runtime rejects the CPI into Core op 7 (ProgramFailedToComplete): a CPI account not writable or vaultAuthPda not the PDA ["pvlt", vault, bump]; svm.Cpi.invoke in the model does not check privileges
 
-# исходы у A (покрытие): операция, исход, число
+# outcomes at A (coverage): operation, outcome, count
   vop5  ArithmeticOverflow                       23
   vop5  Custom(100)                              203
   vop5  Custom(108)                              1451
@@ -362,9 +357,9 @@ vop?     578 | ok     0 | A=B    578 (+0) / 0 | M    578 | A=M    578 (+0) / 0
   vop?  Custom(123)                              460
   vop?  InvalidInstructionData                   118
 
-# расхождения: 1
+# mismatches: 1
 DIFF A/M v17048 vop5 muts=["vreceipt[128..136]", "owner.lamports", "meta2.signer", "meta1.writable", "vreceipt[104..112]", "vreceipt[120..128]"]: A=["1", "0", "17179869184"] M=["1", "0", "34359738368"] (B=["1", "0", "17179869184"])
 
-ИТОГ: 20000 векторов, A/B расхождений 0, A/M расхождений 1 (сверено с моделью 20000), ЕСТЬ РАСХОЖДЕНИЯ
+TOTAL: 20000 vectors, A/B mismatches 0, A/M mismatches 1 (compared with the model 20000), MISMATCHES FOUND
 
-# exit: векторы 0, сценарии 0, vault 1
+# exit: vectors 0, scenarios 0, vault 1

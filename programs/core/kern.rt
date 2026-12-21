@@ -1,12 +1,12 @@
 // ---------------------------------------------------------------------------
-// Ядро Percolator: ядра риска, ног, водопада, расчёта и торговли.
-// Построчный порт percolator-lean @ 2899161 `Percolator/Core/Kernels.lean`.
-// Имена функций повторяют Lean (snake_case). Порядок проверок и коды ошибок те же.
+// Percolator Core kernels: risk, legs, waterfall, settlement and trading.
+// Line-by-line port of percolator-lean @ 2899161 `Percolator/Core/Kernels.lean`.
+// Function names follow Lean (snake_case). Same check order and error codes.
 //
-// Соглашение: функция, которая может отказать, возвращает код ошибки (0 = ок) или
-// кортеж (значение, ошибка). Переполнения во внутренних бакетах (Lean `add_f`/`sub_f`)
-// и в mulDiv64 здесь останавливают программу (abort/panic) вместо кода 0x18_0000_0000:
-// транзакция так же откатывается целиком, отличается только код ошибки.
+// Convention: a function that can fail returns an error code (0 = ok) or a
+// tuple (value, error). Overflow in the inner buckets (Lean `add_f`/`sub_f`)
+// and in mulDiv64 stops the program here (abort/panic) instead of code 0x18_0000_0000:
+// the transaction reverts entirely all the same, only the error code differs.
 // ---------------------------------------------------------------------------
 
 use sol::*;
@@ -14,7 +14,7 @@ use sol::*;
 use super::cpi::*;
 use super::accounts::*;
 
-// ---- ошибки (LeanSVM.Err и PErr)
+// ---- errors (LeanSVM.Err and PErr)
 pub const E_IXDATA: u64 = 0x3_0000_0000;
 pub const E_ACCDATA: u64 = 0x4_0000_0000;
 pub const E_SIG: u64 = 0x8_0000_0000;
@@ -55,7 +55,7 @@ pub const E_SYSPROG: u64 = 129;
 pub const E_EXEC_CLAMP: u64 = 130;
 pub const E_MATCHER: u64 = 131;
 
-// ---- константы Layout.lean
+// ---- Layout.lean constants
 pub const POS_SCALE: u64 = 1_000_000;
 pub const ADL_ONE: u64 = 1_000_000_000;
 pub const ADL_MIN: u64 = 1_000_000;
@@ -93,7 +93,7 @@ pub const PFL_SIZE: u64 = 976;
 pub const PFL_HDR: u64 = 144;
 pub const LEG_SIZE: u64 = 104;
 
-// ---- смещения Dex
+// ---- Dex offsets
 pub const DX_VAULT_BUMP: u64 = 5;
 pub const DX_DECIMALS: u64 = 6;
 pub const DX_ALLOW_FREEZE: u64 = 7;
@@ -107,7 +107,7 @@ pub const DX_RES: u64 = 112;
 pub const DX_REW: u64 = 120;
 pub const DX_BUF: u64 = 128;
 
-// ---- смещения Market
+// ---- Market offsets
 pub const MK_STATUS: u64 = 4;
 pub const MK_MAX_FRONT: u64 = 6;
 pub const MK_ID: u64 = 8;
@@ -149,7 +149,7 @@ pub const MK_CUM_FRONTED: u64 = 440;
 pub const MK_CUM_REPAID: u64 = 448;
 pub const MK_CUM_BAD: u64 = 456;
 
-// ---- смещения Portfolio
+// ---- Portfolio offsets
 pub const PF_LOCKED: u64 = 16;
 pub const PF_DEX: u64 = 24;
 pub const PF_OWNER: u64 = 56;
@@ -158,7 +158,7 @@ pub const PF_TOT_MM: u64 = 96;
 pub const PF_TOT_IM: u64 = 104;
 pub const PF_MATCHER: u64 = 112;
 
-// ---- смещения Leg
+// ---- Leg offsets
 pub const LG_ACTIVE: u64 = 0;
 pub const LG_SIDE: u64 = 1;
 pub const LG_BANKRUPT: u64 = 2;
@@ -173,14 +173,14 @@ pub const LG_CIM: u64 = 80;
 pub const LG_REFRESH: u64 = 88;
 pub const LG_LOCKED: u64 = 96;
 
-// ---- куча: контекст свежести (FreshCtx) и аргументы сделки (TradeArgs)
-//   FR_N: число рынков в массиве, FR_ARR: до 8 индексов аккаунтов-рынков,
-//   FR_TS/FR_TC: первый индекс и число хвостовых аккаунтов.
+// ---- heap: freshness context (FreshCtx) and trade arguments (TradeArgs)
+//   FR_N: number of markets in the array, FR_ARR: up to 8 market account indices,
+//   FR_TS/FR_TC: first index and number of trailing accounts.
 pub const FR_N: u64 = 0x3_0000_1000;
 pub const FR_ARR: u64 = 0x3_0000_1008;
 pub const FR_TS: u64 = 0x3_0000_1048;
 pub const FR_TC: u64 = 0x3_0000_1050;
-// TradeArgs: [mktKey ptr, mode, allowWideClose, qty, execPrice] по 8 байт
+// TradeArgs: [mktKey ptr, mode, allowWideClose, qty, execPrice], 8 bytes each
 pub const TA_MKT: u64 = 0;
 pub const TA_MODE: u64 = 8;
 pub const TA_WIDE: u64 = 16;
@@ -190,14 +190,14 @@ pub const ARGS0: u64 = 0x3_0000_1080;
 pub const ARGS1: u64 = 0x3_0000_10c0;
 pub const ARGS2: u64 = 0x3_0000_1100;
 
-// ---- доступ к полям
+// ---- field access
 pub fn ld(p: u64, o: u64) -> u64 { load_u64(p.wrapping_add(o)) }
 pub fn st(p: u64, o: u64, v: u64) { store_u64(p.wrapping_add(o), v); }
 pub fn ld8(p: u64, o: u64) -> u64 { load_u8(p.wrapping_add(o)) as u64 }
 pub fn st8(p: u64, o: u64, v: u64) { store_u8(p.wrapping_add(o), v as u8); }
-/// Lean `add_f`: проверенное сложение поля (переполнение = abort)
+/// Lean `add_f`: checked field addition (overflow = abort)
 pub fn inc(p: u64, o: u64, v: u64) { let a = p.wrapping_add(o); store_u64(a, load_u64(a) + v); }
-/// Lean `sub_f`: проверенное вычитание поля (заём = abort)
+/// Lean `sub_f`: checked field subtraction (borrow = abort)
 pub fn dec(p: u64, o: u64, v: u64) { let a = p.wrapping_add(o); store_u64(a, load_u64(a) - v); }
 pub fn is_zero_key(p: u64) -> bool {
     (load_u64(p) | load_u64(p.wrapping_add(8)) | load_u64(p.wrapping_add(16)) | load_u64(p.wrapping_add(24))) == 0
@@ -211,7 +211,7 @@ pub fn ck_add(a: u64, b: u64) -> (u64, u64) {
 }
 
 // ---- LeanSVM.Math
-/// mulDiv64: ⌊a·b/d⌋; d = 0 или частное ≥ 2^64 = abort
+/// mulDiv64: ⌊a·b/d⌋; d = 0 or quotient ≥ 2^64 = abort
 pub fn mul_div(a: u64, b: u64, d: u64) -> u64 {
     if d == 0 { abort(); }
     if a == 0 || b == 0 { return 0; }
@@ -219,7 +219,7 @@ pub fn mul_div(a: u64, b: u64, d: u64) -> u64 {
     if q > (U64MAX as u128) { abort(); }
     q as u64
 }
-/// mulDiv64Ceil: ⌈a·b/d⌉ (checkedAdd на +1)
+/// mulDiv64Ceil: ⌈a·b/d⌉ (checkedAdd on the +1)
 pub fn mul_div_ceil(a: u64, b: u64, d: u64) -> u64 {
     if d == 0 { abort(); }
     if a == 0 || b == 0 { return 0; }
@@ -228,7 +228,7 @@ pub fn mul_div_ceil(a: u64, b: u64, d: u64) -> u64 {
     if q > (U64MAX as u128) { abort(); }
     if p % (d as u128) == 0 { q as u64 } else { (q as u64) + 1 }
 }
-/// старшие 64 бита a·b
+/// high 64 bits of a·b
 pub fn mul_hi(a: u64, b: u64) -> u64 { (((a as u128) * (b as u128)) >> 64) as u64 }
 /// mulDiv64CeilSat
 pub fn mul_div_ceil_sat(a: u64, b: u64, d: u64) -> u64 {
@@ -247,8 +247,8 @@ pub fn mul_div_sat(a: u64, b: u64, d: u64) -> u64 {
     mul_div(a, b, d)
 }
 
-// ---- аккаунты
-/// checkOwnedMagic: владелец = программа (IllegalOwner), точная длина (InvalidAccountData), магия
+// ---- accounts
+/// checkOwnedMagic: owner = program (IllegalOwner), exact length (InvalidAccountData), magic
 pub fn check_owned_magic(i: u64, size: u64, magic: u64) -> u64 {
     if !key_eq(owner(i), prog_key()) { return E_OWNER; }
     if dlen(i) != size { return E_ACCDATA; }
@@ -262,14 +262,14 @@ pub fn spl_token_id() -> u64 {
 pub fn token_2022_id() -> u64 {
     b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc".as_ptr()
 }
-/// checkTokenProg: SPL Token или Token-2022 (PErr.invalidTokenProg)
+/// checkTokenProg: SPL Token or Token-2022 (PErr.invalidTokenProg)
 pub fn check_token_prog(i: u64) -> u64 {
     if key_eq(key(i), spl_token_id()) || key_eq(key(i), token_2022_id()) { 0 } else { E_TOKPROG }
 }
 /// checkSysProg (PErr.invalidSysProg)
 pub fn check_sys_prog(i: u64) -> u64 { if is_zero_key(key(i)) { 0 } else { E_SYSPROG } }
 
-/// checkDexVaultAndMint(dData, mint, vaultPda, tokProg) по индексам аккаунтов
+/// checkDexVaultAndMint(dData, mint, vaultPda, tokProg) by account index
 pub fn check_dex_vault_and_mint(d: u64, mint: u64, vault: u64, tokp: u64) -> u64 {
     if is_dup(tokp) || is_dup(mint) || is_dup(vault) { return E_ALIAS; }
     let c = check_token_prog(tokp);
@@ -357,10 +357,10 @@ pub fn sweep_resolved_dust(d: u64, m: u64) {
     }
 }
 
-// ---- ноги портфеля
+// ---- portfolio legs
 pub fn leg_ptr(f: u64, idx: u64) -> u64 { f.wrapping_add(PFL_HDR).wrapping_add(idx.wrapping_mul(LEG_SIZE)) }
 
-/// findLegLoop: первая активная нога с marketId == mid, иначе MAX_LEGS
+/// findLegLoop: first active leg with marketId == mid, else MAX_LEGS
 pub fn find_leg(f: u64, mid: u64) -> u64 {
     let mut i: u64 = 0;
     while i < MAX_LEGS {
@@ -410,7 +410,7 @@ pub fn margin_adl_floor(eff: u64, oi: u64, raw: u64, mark: u64, bps: u64, floor:
     if r < floor { floor } else { r }
 }
 
-/// verifyLegFreshAgainstMkt (аккаунт рынка mi)
+/// verifyLegFreshAgainstMkt (market account mi)
 pub fn verify_leg_fresh_against_mkt(f: u64, lp: u64, mi: u64, cur: u64, require_locked: bool) -> u64 {
     if !key_eq(owner(mi), prog_key()) { return E_OWNER; }
     if dlen(mi) != MKT_SIZE { return E_ACCDATA; }
@@ -450,7 +450,7 @@ pub fn verify_leg_fresh_against_mkt(f: u64, lp: u64, mi: u64, cur: u64, require_
     0
 }
 
-/// verifyLegMktFresh: найти рынок ноги в массиве FR_ARR, затем в хвосте (только не-дубликаты)
+/// verifyLegMktFresh: find the leg's market in FR_ARR, then in the trailing accounts (non-duplicates only)
 pub fn verify_leg_mkt_fresh(f: u64, lp: u64, cur: u64, require_locked: bool) -> u64 {
     let lkey = lp.wrapping_add(LG_MARKET);
     let n = load_u64(FR_N);
@@ -475,7 +475,7 @@ pub fn verify_leg_mkt_fresh(f: u64, lp: u64, cur: u64, require_locked: bool) -> 
     verify_leg_fresh_against_mkt(f, lp, found, cur, require_locked)
 }
 
-/// checkAllLegsFreshLoop (freshCtx всегда задан)
+/// checkAllLegsFreshLoop (freshCtx always set)
 pub fn check_all_legs_fresh(f: u64, cur: u64, require_locked: bool) -> u64 {
     let mut i: u64 = 0;
     while i < MAX_LEGS {
@@ -547,14 +547,14 @@ pub fn check_all_legs_flat(f: u64) -> u64 {
     0
 }
 
-// ---- экономические ядра
+// ---- economic kernels
 /// deriveAdlU64
 pub fn derive_adl(oi: u64, raw: u64) -> u64 {
     if raw == 0 || oi >= raw { return ADL_ONE; }
     mul_div(ADL_ONE, oi, raw)
 }
 
-/// closeSingleLegSide (смещения поля OI, raw и ADL стороны)
+/// closeSingleLegSide (offsets of the side's OI, raw and ADL fields)
 pub fn close_single_leg_side(m: u64, oi_off: u64, raw_off: u64, adl_off: u64, raw_b: u64, wind_down: bool) -> u64 {
     let oi = ld(m, oi_off);
     let r = ld(m, raw_off);
@@ -669,7 +669,7 @@ pub fn credit_market_from_loser(d: u64, m: u64, cap_deb: u64) {
     }
 }
 
-/// realizeFrontedPnl -> оставшийся posPnl
+/// realizeFrontedPnl, returns the remaining posPnl
 pub fn realize_fronted_pnl(d: u64, m: u64, f: u64, pos_pnl: u64, r_pool: u64, tot_pnl: u64, avail_ins: u64) -> u64 {
     let tot_avail = r_pool + avail_ins;
     if tot_avail >= tot_pnl && pos_pnl <= tot_pnl {
@@ -693,7 +693,7 @@ pub fn realize_fronted_pnl(d: u64, m: u64, f: u64, pos_pnl: u64, r_pool: u64, to
     pos_pnl
 }
 
-/// realizeWinnerPnl -> оставшийся posPnl
+/// realizeWinnerPnl, returns the remaining posPnl
 pub fn realize_winner_pnl(d: u64, m: u64, f: u64, pos_pnl: u64) -> u64 {
     if pos_pnl == 0 { return 0; }
     let r_pool = ld(m, MK_RPOOL);
@@ -743,7 +743,7 @@ pub fn credit_sat_gain(m: u64, pos_pnl: u64, raw_gain: u64) -> u64 {
     pos_pnl + gain
 }
 
-/// updatePremiumEwma (blendPremium + fillPremium; Lean UInt64 арифметика без переполнений по границам)
+/// updatePremiumEwma (blendPremium + fillPremium; Lean UInt64 arithmetic, no overflow at the bounds)
 pub fn update_premium_ewma(m: u64, qty: u64, exec_px: u64, mark: u64, oi_ref: u64) {
     if exec_px == 0 || mark == 0 || oi_ref == 0 { return; }
     let cfg = ld(m, MK_FUND_CFG);
@@ -824,7 +824,7 @@ pub fn settle_and_refresh_leg(d: u64, m: u64, f: u64, slot_idx: u64, cur: u64, a
     (shortfall, 0)
 }
 
-/// applyExecSpread (fl платит при ask, fs при bid)
+/// applyExecSpread (fl pays on ask, fs on bid)
 pub fn apply_exec_spread(m: u64, fl: u64, fs: u64, qty: u64, exec_px: u64, clamp: bool) -> u64 {
     if exec_px == 0 { return 0; }
     let mark = ld(m, MK_MARK);
@@ -912,7 +912,7 @@ pub fn bilateral_reduce_core(m: u64, fl: u64, fs: u64, slot_l: u64, slot_s: u64,
     if !(oi_l2 <= rm_l0 && oi_s2 <= rm_s0) { return E_PARAMS; }
     let rl_l2 = rl_l - red_l;
     let rl_s2 = rl_s - red_s;
-    // requirePosRemEff = true (единственный вызов из tradeCore mode 1)
+    // requirePosRemEff = true (the only call, from tradeCore mode 1)
     let mut red_l2 = red_l;
     if rl_l2 > 0 {
         let cap_l = leg_close_cap(rl_l2, oi_l2, rm_l0);
@@ -947,7 +947,7 @@ pub fn bilateral_reduce_core(m: u64, fl: u64, fs: u64, slot_l: u64, slot_s: u64,
     0
 }
 
-/// tradeCore (args: указатель на TradeArgs в куче)
+/// tradeCore (args: pointer to TradeArgs on the heap)
 pub fn trade_core(d: u64, m: u64, fl: u64, fs: u64, args: u64) -> u64 {
     let mkt_key = ld(args, TA_MKT);
     let mode = ld(args, TA_MODE);
@@ -1143,7 +1143,7 @@ pub fn leg_close_cap_u64(m: u64, f: u64, mid: u64, target: u64) -> u64 {
     min64(mul_div(r_leg, ois, raws), ois)
 }
 
-/// tradeNettedCore (mode 4): fbuyer покупает qty у fseller
+/// tradeNettedCore (mode 4): fbuyer buys qty from fseller
 pub fn trade_netted_core(d: u64, m: u64, fbuyer: u64, fseller: u64, args: u64) -> u64 {
     let qty = ld(args, TA_QTY);
     if !(qty > 0) { return E_PARAMS; }

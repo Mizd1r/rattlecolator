@@ -9,12 +9,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
-# КОПИЯ tools/gen_abi.py из PR #1 (WatchersLabs) репозитория toly; изменено только: путь к ts_ix.json,
-# фикстуры Deposit переведены в paired(), а в конце вместо записи Abi.antt выгружаются кейсы в JSON
-# (аккаунты структурой, а не образом памяти) для прогона по настоящей sBPF-программе в LiteSVM.
+# COPY of tools/gen_abi.py from PR #1 (WatchersLabs) of toly's repository; changed only: the path to ts_ix.json,
+# the Deposit fixtures moved to paired(), and at the end the cases are dumped to JSON instead of writing Abi.antt
+# (accounts as structures, not a memory image) to replay them on the real sBPF program in LiteSVM.
 _D = os.path.dirname(os.path.abspath(__file__))
 HERE = os.path.join(_D, "..", "src", "aeyakovenko_percolator-rattle", "tools")
-if not os.path.isdir(HERE):   # копия в app/tests/fixtures
+if not os.path.isdir(HERE):   # copy in tests/fixtures
     HERE = os.path.join(_D, "..", "..", "..", "research", "src", "aeyakovenko_percolator-rattle", "tools")
 ix = {x["name"]: x for x in json.load(open(os.path.join(HERE, "ts_ix.json")))}
 
@@ -183,7 +183,7 @@ dt = tok165(6, 2, 1_000); edt = bytearray(dt); u64(edt, 64, 1_000 + pay)
 out += [insdb("dbWithdrawLive", receipt(), extra=[(5, Account(2_039_280, TOKEN, dt))]),
         f"fx-ins-withdraw-paid : bytesOf (withdraw coreRef ixWithdraw dbWithdrawLive) 5 ≡ {lit(edt)}\nunfolding K\nfx-ins-withdraw-paid = refl\n",
         f"fx-ins-withdraw-paid-receipt : bytesOf (withdraw coreRef ixWithdraw dbWithdrawLive) 1 ≡ {lit(er)}\nunfolding K\nfx-ins-withdraw-paid-receipt = refl\n"]
-er_paid = er   # (этап 1.2) для fixtures-full.json
+er_paid = er   # for fixtures-full.json
 
 # The same paying withdrawal through the PORTED Core (ops 9) and SPL TransferChecked: market insurance,
 # Dex totalInsurance and vaultBalance debited, Dex vault tokens moved to the destination
@@ -278,7 +278,7 @@ out += [ixlit("ixPvRequest", ix["pvRequestWithdraw"]), vdb("dbPvIdle", v1, r1),
         f"fx-pv-request-vault : bytesOf (requestW env0 ixPvRequest dbPvIdle) 20 ≡ {lit(ev)}\nunfolding K\nfx-pv-request-vault = refl\n",
         "-- a second request while one is pending: VErr.withdrawAlreadyPending = 515\n"
         "fx-pv-request-busy : codeOf (requestW env0 ixPvRequest dbPv) ≡ 515\nunfolding K\nfx-pv-request-busy = refl\n"]
-er_req, ev_req = er, ev   # (этап 1.2)
+er_req, ev_req = er, ev
 # SettleMaturedWithdrawVault (op 9): burn = pending = 2500, payout = min(2500*40000/50000, cap) = 1800 > 0
 v2, r2 = vault(), vrec(); ev, er = bytearray(v2), bytearray(r2)
 u64(ev, 296, 0); accrue(er, SLOT); u64(ev, 152, 50_000 - 2_500)
@@ -295,7 +295,7 @@ out += [ixlit("ixPvSettle", ix["pvSettleMaturedWithdraw"]), vdb("dbPvMatured", v
         "-- right after a settle the queue is empty: VErr.withdrawNotRequested = 512\n",
         vdb("dbPvSettled", ev, er),
         "fx-pv-settle-twice : codeOf (settle env0 coreNop ixPvSettle dbPvSettled) ≡ 512\nunfolding K\nfx-pv-settle-twice = refl\n"]
-er_set, ev_set = er, ev   # (этап 1.2)
+er_set, ev_set = er, ev
 # Op 9 through the PORTED Core op 7 WithdrawCollateral and SPL TransferChecked (no open legs)
 dexv = buf(136); u32(dexv, 0, 0x58454450); u8(dexv, 6, 6); key(dexv, 8, 27); key(dexv, 40, 28)
 u64(dexv, 88, 1_000_000); u64(dexv, 96, 500_000)
@@ -369,7 +369,7 @@ def write_replays(path):
 def k32(k): return list(int(k).to_bytes(32, "little"))
 
 def write_cases(path):
-    """Кейсы для LiteSVM: инструкция (ключи 32 байта, флаги, данные), аккаунты, ожидания."""
+    """Cases for LiteSVM: instruction (32-byte keys, flags, data), accounts, expectations."""
     cases = []
     for (ix_name, db_name), observations in replays.items():
         instruction = instructions[ix_name]
@@ -388,20 +388,20 @@ def write_cases(path):
                           keys=[dict(key=k32(x["key"]), s=x["s"], w=x["w"]) for x in instruction["keys"]],
                           data=list(instruction["data"]), accounts=accts, code=code, checks=checks))
     Path(path).write_text(json.dumps(cases, separators=(",", ":")) + "\n")
-    print(f"{path}: {len(cases)} кейсов, {sum(len(c['checks']) for c in cases)} сверок байт/лампортов")
+    print(f"{path}: {len(cases)} cases, {sum(len(c['checks']) for c in cases)} byte/lamport checks")
 
-# сверка: сгенерированный текст совпадает с закоммиченным src/Abi.antt toly (кроме изменённых Deposit-строк)
+# check: the generated text equals toly's committed src/Abi.antt (except the changed Deposit lines)
 write_cases(os.environ.get("OUT", "fixtures.json"))
 
-# ---------------- ДОБАВЛЕНО (этап 1.2): остальные фикстуры Abi.antt, которые в PR #1 не были paired().
-# Те же инструкции, аккаунты и ожидаемые байты, что в Abi.antt выше. Поле core говорит, какой Core стоит
-# по адресу 102: nop (coreNop), fail (coreFail, код 1), stub (наша Core-заглушка вместо coreRef /
-# coreLinked / core7). Два вида адаптации, честно помеченные в note:
-#   nav:   env0 в AnTT задаёт NAV = 40000 параметром, а настоящая программа считает NAV по портфелю
-#          (loadFreshPvNav). Портфель 25 заменён на портфель с capital = 40000 и без ног (NAV тот же).
-#   remap: хранилище Dex у Core-заглушки обязано быть PDA ["dvlt", dex] программы 102 (иначе Core не
-#          подпишет SPL-перевод). Ключ хранилища заменяется этим PDA везде (ключи, данные, ожидания),
-#          его bump пишется в Dex.vaultBump (байт 5) и во вход, и в ожидание.
+# ---------------- ADDED: the remaining Abi.antt fixtures that were not paired() in PR #1.
+# The same instructions, accounts and expected bytes as in Abi.antt above. The core field says which Core sits
+# at address 102: nop (coreNop), fail (coreFail, code 1), stub (our Core stub in place of coreRef /
+# coreLinked / core7). Two kinds of adaptation, marked in note:
+#   nav:   env0 in AnTT sets NAV = 40000 as a parameter, while the real program computes NAV from the portfolio
+#          (loadFreshPvNav). Portfolio 25 is replaced by a portfolio with capital = 40000 and no legs (same NAV).
+#   remap: the Core stub's Dex vault must be the PDA ["dvlt", dex] of program 102 (else Core will not
+#          sign the SPL transfer). The vault key is replaced by this PDA everywhere (keys, data, expectations),
+#          its bump is written to Dex.vaultBump (byte 5) in both the input and the expectation.
 def case(name, ix_name, accts, code, checks, core, note="", remap=None):
     instruction = instructions[ix_name]
     c = dict(name=name, program=k32(instruction["prog"]), slot=SLOT,
@@ -415,44 +415,44 @@ def case(name, ix_name, accts, code, checks, core, note="", remap=None):
 
 extra = []
 def acc(d): return {k: v for k, v in d.items()}
-#   bump:  bump PDA в фикстурах условный (пул 255, vault 254), модели вывод PDA не проверяют, а рантайм
-#          проверяет при invoke_signed. Ключ PDA взят у TS-клиента toly; harness проверяет, что это
-#          канонический PDA сидов Lean, и пишет его bump в байт 4 пула / vault (вход и ожидание).
+#   bump:  the PDA bump in the fixtures is nominal (pool 255, vault 254); the models do not check PDA derivation, the runtime
+#          does at invoke_signed. The PDA key comes from toly's TS client; the harness checks that it is the
+#          canonical PDA of Lean's seeds and writes its bump into byte 4 of the pool / vault (input and expectation).
 POOL_BUMP = dict(label="ins pool PDA", seeds=[list(b"ins_pool"), k32(4), list(struct.pack("<Q", 0)), list(struct.pack("<Q", 10))],
                  program=k32(MOD), key=k32(P), bump_key=k32(P), bump_off=4)
 AUTH_BUMP = dict(label="vault auth PDA", seeds=[list(struct.pack("<I", 0x746C7670)), k32(20)],
                  program=k32(VP), key=k32(AUTH), bump_key=k32(20), bump_off=4)
-def with_bump(c, b): c["bump_fix"] = [b]; c["note"] = (c["note"] + "; " if c["note"] else "") + "bump: канонический bump PDA"; return c
-# Ins: Withdraw с выплатой через Core (fx-ins-withdraw-paid*, fx-linked-*): Core op 9 заглушки + SPL
+def with_bump(c, b): c["bump_fix"] = [b]; c["note"] = (c["note"] + "; " if c["note"] else "") + "bump: canonical PDA bump"; return c
+# Ins: Withdraw with payout through Core (fx-ins-withdraw-paid*, fx-linked-*): the stub's Core op 9 + SPL
 dbw = acc(databases["dbWithdrawCore"])
 extra.append(case("ixWithdraw/dbWithdrawCore", "ixWithdraw", dbw, 0,
     [("fx-ins-withdraw-paid (fx-linked-dest)", "bytesOf", 5, edt), ("fx-ins-withdraw-paid-receipt", "bytesOf", 1, er_paid),
      ("fx-linked-vault", "bytesOf", 7, evt), ("fx-linked-market", "bytesOf", 4, emk), ("fx-linked-dex", "bytesOf", 3, edex)],
-    "stub", "remap: хранилище 7 = PDA [dvlt, dex 3] Core-заглушки; coreRef и coreLinked заменены Core-заглушкой",
+    "stub", "remap: vault 7 = Core stub PDA [dvlt, dex 3]; coreRef and coreLinked replaced by the Core stub",
     remap=dict(key=k32(7), seed=k32(3), program=k32(PERC), bump_key=k32(3), bump_off=5)))
 # Vault: Request (fx-pv-request-*)
-pfl_nav = pflv                       # magic, dex 24, owner AUTH, capital 40000, ног нет: NAV 40000 = env0
+pfl_nav = pflv                       # magic, dex 24, owner AUTH, capital 40000, no legs: NAV 40000 = env0
 dbi = acc(databases["dbPvIdle"]); dbi[25] = Account(1, PERC, pfl_nav)
 extra.append(case("ixPvRequest/dbPvIdle+nav", "ixPvRequest", dbi, 0,
     [("fx-pv-request-receipt", "bytesOf", 21, er_req), ("fx-pv-request-vault", "bytesOf", 20, ev_req)], "nop",
-    "nav: портфель с capital 40000 вместо NAV 40000 из env0"))
+    "nav: portfolio with capital 40000 instead of NAV 40000 from env0"))
 extra.append(case("ixPvRequest/dbPv", "ixPvRequest", acc(databases["dbPv"]), 515, [], "nop"))
 # Vault: Settle (fx-pv-settle-*)
 dbm = acc(databases["dbPvMatured"]); dbm[25] = Account(1, PERC, pfl_nav)
 extra.append(case("ixPvSettle/dbPvMatured+nav", "ixPvSettle", dbm, 0,
     [("fx-pv-settle-receipt", "bytesOf", 21, er_set), ("fx-pv-settle-vault", "bytesOf", 20, ev_set)], "nop",
-    "nav: портфель с capital 40000 вместо NAV 40000 из env0"))
+    "nav: portfolio with capital 40000 instead of NAV 40000 from env0"))
 extra.append(case("ixPvSettle/dbPvMatured+nav coreFail", "ixPvSettle", dbm, 1, [], "fail",
-    "nav; fx-pv-settle-cpi: выплата 1800 > 0 идёт через CPI, Core с отказом валит settle кодом 1"))
+    "nav; fx-pv-settle-cpi: payout 1800 > 0 goes through the CPI, a failing Core makes settle fail with code 1"))
 extra.append(case("ixPvSettle/dbPvSettled", "ixPvSettle", acc(databases["dbPvSettled"]), 512, [], "nop"))
-# Vault: Settle через Core op 7 заглушки и SPL (fx-pv-linked-*)
+# Vault: Settle through the stub's Core op 7 and SPL (fx-pv-linked-*)
 extra.append(case("ixPvSettle/dbPvCore", "ixPvSettle", acc(databases["dbPvCore"]), 0,
     [("fx-pv-linked-dest", "bytesOf", 23, edst), ("fx-pv-linked-vault", "bytesOf", 28, evv),
      ("fx-pv-linked-portfolio", "bytesOf", 25, epf), ("fx-pv-linked-dex", "bytesOf", 24, edv)], "stub",
-    "remap: хранилище 28 = PDA [dvlt, dex 24] Core-заглушки; core7 заменён Core-заглушкой op 7",
+    "remap: vault 28 = Core stub PDA [dvlt, dex 24]; core7 replaced by the Core stub op 7",
     remap=dict(key=k32(28), seed=k32(24), program=k32(PERC), bump_key=k32(24), bump_off=5)))
 
-for c in extra:   # кейсы с invoke_signed (выплата > 0)
+for c in extra:   # cases with invoke_signed (payout > 0)
     if c["name"] == "ixWithdraw/dbWithdrawCore": with_bump(c, POOL_BUMP)
     if c["name"] in ("ixPvSettle/dbPvMatured+nav", "ixPvSettle/dbPvMatured+nav coreFail", "ixPvSettle/dbPvCore"): with_bump(c, AUTH_BUMP)
 
@@ -461,5 +461,5 @@ for c in base: c["core"] = "nop"; c["note"] = ""
 full = base + extra
 out_full = os.environ.get("OUT_FULL", "fixtures-full.json")
 Path(out_full).write_text(json.dumps(full, separators=(",", ":")) + "\n")
-print(f"{out_full}: {len(full)} кейсов ({len(base)} paired из PR #1 + {len(extra)} остальных), "
-      f"{sum(len(c['checks']) for c in full)} сверок байт/лампортов")
+print(f"{out_full}: {len(full)} cases ({len(base)} paired from PR #1 + {len(extra)} others), "
+      f"{sum(len(c['checks']) for c in full)} byte/lamport checks")

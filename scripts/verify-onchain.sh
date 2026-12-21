@@ -19,7 +19,8 @@ case "$NET" in
   *) echo "mainnet|devnet"; exit 2 ;;
 esac
 
-[ "${SKIP_BUILD:-0}" = 1 ] || bash "$ROOT/scripts/build.sh" >/dev/null
+[ "${SKIP_BUILD:-0}" = 1 ] || echo "building rattlec @109dccc and the programs (the first run compiles rattlec, about a minute)..." >&2
+[ "${SKIP_BUILD:-0}" = 1 ] || bash "$ROOT/scripts/build.sh" >/dev/null 2>&1 || { echo "build failed, run scripts/build.sh to see why"; exit 1; }
 echo "# verify-onchain $NET $(date -u +%FT%TZ), rattlec $(grep rattlec_commit "$ROOT/build/BUILD-INFO" | cut -d= -f2)"
 fail=0
 while read -r name pid want; do

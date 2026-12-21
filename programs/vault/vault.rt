@@ -1,34 +1,34 @@
 #![dialect(Rust)]
-//! PercolatorVault на rattlec: очередь вывода (кандидат этапа 1.2).
+//! PercolatorVault in rattlec: the withdrawal queue.
 //!
-//! Порт `percolator-lean` `Percolator/PercolatorVault.lean` (тот же коммит, что ins): операции
-//! очереди вывода и оценка NAV портфеля `loadFreshPvNav` (со сверкой ног с живыми рынками).
-//! Номера операций, порядок аккаунтов, смещения, коды ошибок, порядок проверок и события
-//! перенесены построчно; у каждой функции имя обработчика Lean.
+//! Port of `percolator-lean` `Percolator/PercolatorVault.lean` (same commit as ins): the
+//! withdrawal queue operations and the portfolio NAV valuation `loadFreshPvNav` (legs checked against live markets).
+//! Operation numbers, account order, offsets, error codes, check order and events
+//! are carried over line by line; every function is named after its Lean handler.
 //!
-//!   op 5 RequestWithdrawVault       [vault W, receipt W, owner S, vaultPfl, percProg, (рынки ног...)]
-//!                                   data [5, reqShares u64]       событие 65 (req, unlock, cap, slot)
+//!   op 5 RequestWithdrawVault       [vault W, receipt W, owner S, vaultPfl, percProg, (leg markets...)]
+//!                                   data [5, reqShares u64]       event 65 (req, unlock, cap, slot)
 //!   op 6 CancelWithdrawVault        [vault W, receipt W, owner S] data [6]
-//!                                   событие 66 (oldPend, newPend, slot, 0)
+//!                                   event 66 (oldPend, newPend, slot, 0)
 //!   op 9 SettleMaturedWithdrawVault [vault W, receipt W, owner W, destTok W, dex W, vaultPfl W,
-//!                                    vaultAuthPda, mint, dexVault W, tokProg, percProg, (рынки...)]
-//!                                   data [9]   без подписи; выплата CPI в Core op 7 с подписью
-//!                                   PDA ["pvlt", vault, bump]; события нет (как в Lean)
+//!                                    vaultAuthPda, mint, dexVault W, tokProg, percProg, (markets...)]
+//!                                   data [9]   no signature; payout by CPI into Core op 7 signed by
+//!                                   PDA ["pvlt", vault, bump]; no event (as in Lean)
 //!
-//! Остальные операции Vault (0 InitVault, 1 SetVaultMatcher, 2 Deposit, 3 Withdraw, 4 Takeover,
-//! 7/8 AMM exit) здесь НЕ написаны: отказ кодом 123 (invalidInstruction), как у неизвестной op.
+//! The other Vault operations (0 InitVault, 1 SetVaultMatcher, 2 Deposit, 3 Withdraw, 4 Takeover,
+//! 7/8 AMM exit) are NOT written here: rejected with code 123 (invalidInstruction), like an unknown op.
 //!
-//! Осознанные отличия от Lean (см. app/README.md):
-//!   1. Только классический SPL Token (решение владельца): tokProg Token-2022 = 120, токен-аккаунт
-//!      получателя у Token-2022 = 505 (feeTokBad), в тех же местах проверки.
-//!   2. op 9 при открытых позициях (portfolio.totalIm != 0): сверка спота с AMM-матчером и
-//!      оракул-фидом (`pvCheckDepositSpotAligned`, OracleAmmMatcher + OracleAdapter) не перенесена,
-//!      отказ кодом 507 (matcherNotAllowed). С Core-заглушкой totalIm всегда 0.
-//!   3. Не больше 32 аккаунтов в op 5 и op 9 (таблица разбора), иначе InvalidInstructionData
-//!      (в Lean предела нет, но больше 11 + 8 рынков смысла не имеет).
-//!   4. CPI в Core передаёт ещё AccountInfo самой программы Core (как ins), Lean не передаёт.
+//! Deliberate differences from Lean:
+//!   1. Classic SPL Token only: tokProg Token-2022 = 120, a Token-2022 destination token
+//!      account = 505 (feeTokBad), at the same check positions.
+//!   2. op 9 with open positions (portfolio.totalIm != 0): the spot check against the AMM matcher and
+//!      oracle feed (`pvCheckDepositSpotAligned`, OracleAmmMatcher + OracleAdapter) is not ported,
+//!      rejected with code 507 (matcherNotAllowed). With the Core stub totalIm is always 0.
+//!   3. At most 32 accounts in op 5 and op 9 (parse table), else InvalidInstructionData
+//!      (Lean has no limit, but more than 11 + 8 markets makes no sense).
+//!   4. The CPI into Core also passes the AccountInfo of the Core program itself (like ins), Lean does not.
 //!
-//! Контракты (requires/ensures) не написаны, прувером Rattle не проверялось.
+//! Contracts (requires/ensures) are not written; not checked by the Rattle prover.
 
 use sol::*;
 
@@ -54,7 +54,7 @@ const V_NOTREQ: u64 = 512;
 const V_EXCEEDS: u64 = 513;
 const V_TIMER: u64 = 514;
 const V_PENDING: u64 = 515;
-// PErr, которых нет в layout.rt
+// PErr codes missing from layout.rt
 const E_ORACLE_STALE: u64 = 106;
 
 const MAGIC_PVAULT: u32 = 0x544C5650; // "PVLT"
@@ -73,11 +73,11 @@ const SIDE_LONG: u8 = 1;
 const STATUS_RESOLVED: u8 = 2;
 const OP_WITHDRAW_COLLATERAL: u64 = 7;
 
-// Свой буфер CPI (до 7 + 8 аккаунтов + программа): lib/cpi.rt держит только 8 AccountInfo.
+// Own CPI buffer (up to 7 + 8 accounts + program): lib/cpi.rt holds only 8 AccountInfo.
 const VIX: u64 = 0x3_0000_1000;
 const VMETAS: u64 = 0x3_0000_1040; // 16 x 16
 const VINFOS: u64 = 0x3_0000_1140; // 17 x 56
-const VDATA: u64 = 0x3_0000_1500; // 9 байт
+const VDATA: u64 = 0x3_0000_1500; // 9 bytes
 const VSEEDS: u64 = 0x3_0000_1520; // 3 x 16
 const VSIGNERS: u64 = 0x3_0000_1560; // 1 x 16
 const VTAG: u64 = 0x3_0000_1580; // "pvlt" + bump
@@ -86,10 +86,10 @@ fn token_program_id() -> u64 {
     b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9".as_ptr()
 }
 
-// ---- арифметика LeanSVM.Math
+// ---- arithmetic, LeanSVM.Math
 // satMul64
 fn sat_mul(a: u64, b: u64) -> u64 { if a == 0 { 0 } else if b <= u64::MAX / a { a * b } else { u64::MAX } }
-// mulDiv64Ceil: (ok, value); ok = false это ArithmeticOverflow
+// mulDiv64Ceil: (ok, value); ok = false means ArithmeticOverflow
 fn mul_div_ceil_ok(a: u64, b: u64, d: u64) -> bool {
     if d == 0 { return false; }
     if a == 0 || b == 0 { return true; }
@@ -114,7 +114,7 @@ fn check_pv_vault(v: u64) -> u64 {
     0
 }
 
-// квитанция r: владелец программа, размер, магия, привязка к vault v и владельцу o
+// receipt r: owned by the program, size, magic, bound to vault v and owner o
 fn check_pv_receipt(r: u64, v: u64, o: u64) -> u64 {
     if !key_eq(owner(r), prog_key()) { return E_OWNER; }
     if dlen(r) != PVREC_SIZE { return E_ACCDATA; }
@@ -125,11 +125,11 @@ fn check_pv_receipt(r: u64, v: u64, o: u64) -> u64 {
     0
 }
 
-// --------------------------------------------------------------- NAV портфеля (loadFreshPvNav)
-// Ошибка в старших словах возврата не помещается рядом с суммой, поэтому результат кладём сюда.
+// --------------------------------------------------------------- portfolio NAV (loadFreshPvNav)
+// An error does not fit next to the sum in the high words of the return, so the result goes here.
 const NAV_OUT: u64 = 0x3_0000_15C0; // [totCap u64, navDep u64]
 
-// pvComputeMarginWithAdlFloor: (ok, r) через NAV_OUT+16
+// pvComputeMarginWithAdlFloor: (ok, r) via NAV_OUT+16
 fn adl_dust_margin(eff: u64, oi: u64, raw: u64) -> u64 {
     if raw == 0 || oi >= raw || eff == 0 { 0 } else { (eff - 1) / 2000000 + 1 }
 }
@@ -146,8 +146,8 @@ fn margin_with_adl_floor(eff: u64, oi: u64, raw: u64, mark: u64, bps: u64, floor
     0
 }
 
-// verifyLegMarketEntryKLoop: ищет рынок ноги среди хвостовых аккаунтов [first, first + rem)
-// mode 0 = lax (op 9), 2 = strict только для активного рынка (op 5)
+// verifyLegMarketEntryKLoop: looks for the leg's market among the trailing accounts [first, first + rem)
+// mode 0 = lax (op 9), 2 = strict for the active market only (op 5)
 fn verify_leg_market(l: &Leg, perc: u64, cur_slot: u64, first: u64, rem: u64, mode: u64) -> u64 {
     let mut i: u64 = 0;
     while i < rem {
@@ -194,8 +194,8 @@ fn verify_leg_market(l: &Leg, perc: u64, cur_slot: u64, first: u64, rem: u64, mo
     E_STALE_LEG
 }
 
-// loadFreshPvNav: портфель vault (pfl) того же Core (perc), все 8 ног свежие, сумма posPnl.
-// Пишет (totCap = capital + totalLockedMm, navDep = totCap + Σ posPnl) в NAV_OUT.
+// loadFreshPvNav: the vault portfolio (pfl) of the same Core (perc), all 8 legs fresh, sum of posPnl.
+// Writes (totCap = capital + totalLockedMm, navDep = totCap + Σ posPnl) to NAV_OUT.
 fn load_fresh_pv_nav(v: &PVault, pfl: u64, perc: u64, first: u64, n_mkts: u64, cur_slot: u64, mode: u64) -> u64 {
     if !key_eq(key(pfl), v.vault_portfolio.as_ptr()) { return V_PFLMM; }
     if !key_eq(owner(pfl), key(perc)) { return E_OWNER; }
@@ -233,7 +233,7 @@ fn load_fresh_pv_nav(v: &PVault, pfl: u64, perc: u64, first: u64, n_mkts: u64, c
 fn request_withdraw_vault(n: u64) -> u64 {
     if n < 5 { return E_IXDATA; }
     if !no_dups(5) { return E_ALIAS; }
-    // Update2.run: длина данных, затем requestQuery
+    // Update2.run: data length, then requestQuery
     if ix_len() < 9 { return E_IXDATA; }
     if key_eq(key(0), key(1)) { return E_ALIAS; }
     if !writable(0) { return E_ACCDATA; }
@@ -266,9 +266,9 @@ fn request_withdraw_vault(n: u64) -> u64 {
     let free_cap = f.capital;
     let locked = f.total_locked_mm;
 
-    // requestClock: слот, затем свежесть ног (liveMarkMode 2); NAV отсюда не используется
+    // requestClock: slot, then leg freshness (liveMarkMode 2); the NAV is not used here
     let slot = slot();
-    if n > MAX_ACC { return E_IXDATA; } // предел таблицы разбора (отличие 3)
+    if n > MAX_ACC { return E_IXDATA; } // parse table limit (difference 3)
     let nl = load_fresh_pv_nav(v, 3, 4, 5, n - 5, slot, 2);
     if nl != 0 { return nl; }
 
@@ -287,7 +287,7 @@ fn request_withdraw_vault(n: u64) -> u64 {
     let dt = if slot > last_slot { slot - last_slot } else { 0 };
     let new_cum = sat_add(cum, sat_mul(cur_sh, dt));
 
-    // записи: vault, затем квитанция, затем событие
+    // writes: vault, then receipt, then the event
     v.total_pending_shares = new_pend;
     rc.cum_share_slots = new_cum;
     rc.last_accrual_slot = slot;
@@ -301,7 +301,7 @@ fn request_withdraw_vault(n: u64) -> u64 {
 
 // ---------------------------------------------------------------- Op 6 CancelWithdrawVault
 fn cancel_withdraw_vault(n: u64) -> u64 {
-    // parseStrict3 (дубликат = aliasedAccounts)
+    // parseStrict3 (duplicate = aliasedAccounts)
     if n < 3 { return E_KEYS; }
     if !no_dups(3) { return E_ALIAS; }
     // cancelQuery
@@ -339,7 +339,7 @@ fn cancel_withdraw_vault(n: u64) -> u64 {
     0
 }
 
-// ---------------------------------------------------------------- CPI в Core op 7 (cpiVaultTransfer7)
+// ---------------------------------------------------------------- CPI into Core op 7 (cpiVaultTransfer7)
 fn vmeta(i: u64, acc: u64, w: bool, s: bool) {
     let at = VMETAS + i * 16;
     store_u64(at, key(acc));
@@ -360,8 +360,8 @@ fn vinfo(i: u64, acc: u64) {
     store_u8(at + 50, load_u8(h + ACC_EXECUTABLE));
 }
 
-// [dex W, pfl W, auth S, destTok W, mint, dexVault W, tokProg] + n_trail рынков (только чтение),
-// подпись PDA ["pvlt", vault, bump]
+// [dex W, pfl W, auth S, destTok W, mint, dexVault W, tokProg] + n_trail markets (read-only),
+// signed by PDA ["pvlt", vault, bump]
 fn cpi_withdraw_collateral(amount: u64, first: u64, n_trail: u64) -> u64 {
     if n_trail > MAX_LEGS { return E_PARAMS; }
     store_u8(VDATA, OP_WITHDRAW_COLLATERAL as u8);
@@ -382,14 +382,14 @@ fn cpi_withdraw_collateral(amount: u64, first: u64, n_trail: u64) -> u64 {
     vinfo(6, 9);
     let mut i: u64 = 0;
     while i < n_trail {
-        // appendTrailReadonlyLoop: хвостовой рынок не дубликат
+        // appendTrailReadonlyLoop: a trailing market is not a duplicate
         if is_dup(first + i) { return E_ALIAS; }
         vmeta(7 + i, first + i, false, false);
         vinfo(7 + i, first + i);
         i += 1;
     }
     let n_accs = 7 + n_trail;
-    vinfo(n_accs, 10); // программа Core
+    vinfo(n_accs, 10); // the Core program
     // writePvPdaSeeds: ["pvlt", vault, bump]
     store_u32(VTAG, TAG_PV_AUTH);
     store_u8(VTAG + 4, load_u8(dat(0) + 4));
@@ -422,7 +422,7 @@ fn settle_matured_withdraw_vault(n: u64) -> u64 {
     let v = PVault::at(dat(0));
     if !key_eq(key(10), v.perc_prog.as_ptr()) { return V_PROGMM; }
     if !key_eq(key(4), v.dex.as_ptr()) { return E_CORE_DEXMM; }
-    if !key_eq(key(9), token_program_id()) { return E_TOKPROG; } // только SPL Token (Lean: ещё Token-2022)
+    if !key_eq(key(9), token_program_id()) { return E_TOKPROG; } // SPL Token only (Lean: also Token-2022)
 
     if !key_eq(owner(1), prog_key()) { return E_OWNER; }
     if dlen(1) != PVREC_SIZE { return E_ACCDATA; }
@@ -431,8 +431,8 @@ fn settle_matured_withdraw_vault(n: u64) -> u64 {
     if !key_eq(rc.vault.as_ptr(), key(0)) { return V_VAULTMM; }
     if !key_eq(rc.owner.as_ptr(), key(2)) { return E_OWNERMM; }
 
-    // получатель: токен-аккаунт SPL Token владельца квитанции, mint = dex.quoteMint
-    if !key_eq(owner(3), token_program_id()) { return V_FEETOK; } // Lean: ещё Token-2022
+    // destination: SPL Token account of the receipt owner, mint = dex.quoteMint
+    if !key_eq(owner(3), token_program_id()) { return V_FEETOK; } // Lean: also Token-2022
     if dlen(3) < 165 { return V_FEETOK; }
     if load_u8(dat(3) + 108) != 1 { return V_FEETOK; }
     if !key_eq(dat(3) + 32, rc.owner.as_ptr()) { return E_OWNERMM; }
@@ -469,11 +469,11 @@ fn settle_matured_withdraw_vault(n: u64) -> u64 {
     if !(pre_im == 0 || loaded <= MAX_LEGS) { return E_IXDATA; }
     let n_mkts = if pre_im == 0 { n - 11 } else { loaded };
     if n < 11 + n_mkts { return E_KEYS; }
-    if n > MAX_ACC { return E_IXDATA; } // предел таблицы разбора (отличие 3)
+    if n > MAX_ACC { return E_IXDATA; } // parse table limit (difference 3)
     let nl = load_fresh_pv_nav(v, 5, 10, 11, n_mkts, cur_slot, 0);
     if nl != 0 { return nl; }
     let cap = load_u64(NAV_OUT);
-    // pvCheckDepositSpotAligned (isWithdraw): не перенесена, см. отличие 2
+    // pvCheckDepositSpotAligned (isWithdraw): not ported, see difference 2
     if Portfolio::at(dat(5)).total_im != 0 { return V_MATCHER; }
 
     let cur_sh = rc.shares;
@@ -501,11 +501,11 @@ fn settle_matured_withdraw_vault(n: u64) -> u64 {
     rc.cum_share_slots = sat_add(rc.cum_share_slots, sat_mul(active, dt));
     rc.last_accrual_slot = cur_slot;
 
-    // сначала эффекты: сжечь доли, закрыть пустую квитанцию, потом CPI
+    // effects first: burn shares, close an empty receipt, then the CPI
     v.total_shares = tot_sh - burn;
     let rem = cur_sh - burn;
     if rem == 0 {
-        // pvApplyWithdrawReceipt: обнулить, "DEAD", рента владельцу
+        // pvApplyWithdrawReceipt: zero, "DEAD", rent to the owner
         let rec_lam = lam(1);
         let own_lam = lam(2);
         zero_words(dat(1), PVREC_SIZE);
@@ -540,7 +540,7 @@ fn settle_matured_withdraw_vault(n: u64) -> u64 {
         if r != 0 { return r; }
     }
 
-    // pvRequireExitGate (портфель после CPI)
+    // pvRequireExitGate (portfolio after the CPI)
     let f = Portfolio::at(dat(5));
     let post_im = f.total_im;
     if f.capital > u64::MAX - f.total_locked_mm { return E_OVERFLOW; }
