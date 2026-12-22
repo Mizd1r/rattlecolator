@@ -43,6 +43,7 @@ const R_BAD_DEST: u64 = 6010;    // destination token account has the wrong owne
 const R_CLOSING: u64 = 6011;     // market is closing
 const R_INITED: u64 = 6012;
 const R_BAD_QUOTE: u64 = 6013;   // pool quote is not SOL/USDC
+const R_ORACLE_GAP: u64 = 6014;  // CLMM market: pool spot is too far from the mark, positions can only be reduced
 
 // ---- constants
 const BPS: u64 = 10_000;
@@ -79,7 +80,7 @@ const CF_MARKETS: u64 = 176;
 
 // mcfg
 const MC_KIND: u64 = 4;       // 0 = USDC linear (Pyth), 1 = in the token (pool, price = token per quote)
-const MC_OTYPE: u64 = 5;      // 1 Pyth, 2 PumpSwap, 3 Raydium CPMM, 4 Raydium AMM v4, 5 Meteora DAMM v2
+const MC_OTYPE: u64 = 5;      // 1 Pyth, 2 PumpSwap, 3 Raydium CPMM, 4 Raydium AMM v4, 5 Meteora DAMM v2, 6 Raydium CLMM (USDC linear)
 const MC_PAUSED: u64 = 6;
 const MC_FLAGS: u64 = 7;      // bit 0 = closing, bit 1 = base/quote flipped in the pool
 const MC_CORE_MKT: u64 = 8;
@@ -101,7 +102,7 @@ const MC_SKEW: u64 = 320;
 const MC_DEPTH: u64 = 328;
 const MC_FUND_K: u64 = 336;
 const MC_LAST_LIQ: u64 = 344;
-const MC_LAST_PX: u64 = 352;
+const MC_LAST_PX: u64 = 352;  // otype 6: pool SPOT at the last crank; other types: oracle price
 const MC_CREATED: u64 = 360;
 const MC_MAX_FUND: u64 = 368;
 const MC_MID: u64 = 376;      // marketId in Core
@@ -152,6 +153,18 @@ fn ray_v4_id() -> u64 {
 fn damm_v2_id() -> u64 {
     // cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG
     b"\x09\x2d\x21\x35\x65\x7a\x15\x9c\x2b\x87\xd4\xb6\x6a\x70\xdb\x8e\x97\x52\x38\x9f\xf7\x6a\xaf\x20\x6c\xed\x06\x3a\x38\xf9\x5a\xed".as_ptr()
+}
+fn ray_clmm_id() -> u64 {
+    // CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK
+    b"\xa5\xd5\xca\x9e\x04\xcf\x5d\xb5\x90\xb7\x14\xba\x2f\xe3\x2c\xb1\x59\x13\x3f\xc1\xc1\x92\xb7\x22\x57\xfd\x07\xd3\x9c\xb0\x40\x1e".as_ptr()
+}
+fn token22_id() -> u64 {
+    // TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
+    b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc".as_ptr()
+}
+fn clock_id() -> u64 {
+    // SysvarC1ock11111111111111111111111111111111
+    b"\x06\xa7\xd5\x17\x18\xc7\x74\xc9\x28\x56\x63\x98\x69\x1d\x5e\xb6\x8b\x5e\xb8\xa3\x9b\x4b\x6d\x5c\x73\x55\x5b\x21\x00\x00\x00\x00".as_ptr()
 }
 fn wsol_mint() -> u64 {
     // So11111111111111111111111111111111111111112
@@ -435,8 +448,191 @@ fn pool_price(m: u64, oi: u64, va: u64, vb: u64) -> (u64, u64, u64) {
     (px as u64, qres, 0)
 }
 
-fn oracle_price(m: u64, oi: u64, va: u64, vb: u64) -> (u64, u64, u64) {
-    if load_u8(m.wrapping_add(MC_OTYPE)) == 1 { pyth_price(m, oi) } else { pool_price(m, oi, va, vb) }
+// ---- otype 6: Raydium CLMM pool token/USDC, linear USDC market
+// Accounts: oi = PoolState, va = its ObservationState, vb = token mint (mint_0), ck = Clock sysvar.
+// Price = time-weighted MEDIAN of the pool tick over CL_WINDOW seconds. The pool credits a whole interval
+// between observations (15 s or more) to one tick, so an average moves by any amount after a single
+// extreme swap; the median moves only if the tick is held for more than half of the window.
+const CL_WINDOW: u64 = 600;       // s
+const CL_MAX_AGE: u64 = 3600;     // s since the last observation (the pool writes only when the tick changes)
+const CL_MAX_GAP: u64 = 100;      // bps, spot vs mark: beyond it positions can only be reduced
+const CL_MIN_LIQ: u64 = 10_000_000_000; // USDC raw needed to move the spot by 1%
+const CL_POOL_LEN: u64 = 1544;
+const CL_OBS_LEN: u64 = 4483;
+const CL_SPOT: u64 = 0x3_0000_2ff0;
+const CL_SEG: u64 = 0x3_0000_3000; // sorted (tick i64, weight u64) pairs
+
+// 17 x u64 LE: 2^64 * 1.0001^-(2^i)
+fn clmm_pow_tab() -> u64 {
+    b"\x32\x41\x3d\x37\x72\x72\xf9\xff\x33\x69\x65\x5f\x0f\xe5\xf2\xff\xe6\xe4\x10\x7e\xca\xca\xe5\xff\x5a\x61\x0f\xd6\x43\x98\xcb\xff\x81\xc0\x98\xfa\x41\x3b\x97\xff\x38\x6a\xc9\x66\x64\xa1\x2e\xff\xa8\xa2\x99\x6a\x04\xee\x5d\xfe\xaf\x88\x0a\x90\xc7\x86\xbe\xfc\x17\x13\xc4\x3a\x25\xa7\x87\xf9\x06\x00\xb7\x22\x08\x2b\x39\xf3\x74\x9b\xc2\xa2\x75\x94\x15\xe7\xb9\x22\x20\xfd\xbd\xf3\x97\xd0\xe0\x0f\x87\x2d\x46\x46\xf7\xa9\xb9\xa1\xd2\x56\xa1\x69\xd8\x70\xda\x8f\xd0\x97\x5f\x13\xbe\x31\xe2\x84\x7a\x5b\x8b\x50\xaa\x09\x19\x81\xdb\xde\xf8\x6a\x5d\x00".as_ptr()
+}
+
+// 1.0001^t * mul; |t| < 2^17. Q64 product of 1.0001^-(2^i)
+fn clmm_tick_px(t: i64, mul: u64) -> u64 {
+    let a: u64 = t.unsigned_abs();
+    if a >= 131072 { return 0; }
+    let mut v: u128 = 1u128 << 64;
+    let tb = clmm_pow_tab();
+    let mut i: u64 = 0;
+    while i < 17 {
+        if ((a >> i) & 1) != 0 { v = (v * (load_u64(tb.wrapping_add(i.wrapping_mul(8))) as u128)) >> 64; }
+        i = i.wrapping_add(1);
+    }
+    let px: u128 = if t < 0 { (v * (mul as u128)) >> 64 } else { ((mul as u128) << 64) / v };
+    if px > 1_000_000_000_000 { return 0; }
+    px as u64
+}
+
+// insert (tick, weight) keeping the ticks sorted
+fn clmm_seg(n: u64, t: i64, w: u64) {
+    let mut i = n;
+    while i > 0 {
+        let p = CL_SEG.wrapping_add(i.wrapping_sub(1).wrapping_mul(16));
+        let pt = load_u64(p) as i64;
+        if pt <= t { break; }
+        store_u64(p.wrapping_add(16), pt as u64);
+        store_u64(p.wrapping_add(24), load_u64(p.wrapping_add(8)));
+        i = i.wrapping_sub(1);
+    }
+    let at = CL_SEG.wrapping_add(i.wrapping_mul(16));
+    store_u64(at, t as u64);
+    store_u64(at.wrapping_add(8), w);
+}
+
+// Token-2022 PausableConfig (extension 26): the issuer paused transfers, so the pool cannot trade
+fn mint_paused(i: u64) -> bool {
+    if !key_eq(owner(i), token22_id()) { return false; }
+    let d = dat(i);
+    let end = dlen(i);
+    let mut q: u64 = 166;
+    while q.wrapping_add(4) <= end {
+        let ty = load_u16(d.wrapping_add(q)) as u64;
+        let l = load_u16(d.wrapping_add(q).wrapping_add(2)) as u64;
+        if ty == 0 { return false; }
+        if ty == 26 && l >= 33 && q.wrapping_add(4).wrapping_add(l) <= end { return load_u8(d.wrapping_add(q).wrapping_add(36)) != 0; }
+        q = q.wrapping_add(4).wrapping_add(l);
+    }
+    false
+}
+
+fn max64(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+
+fn clmm_rec(o: u64, idx: u64) -> u64 { o.wrapping_add(51).wrapping_add(idx.wrapping_mul(44)) }
+
+fn clmm_price(m: u64, oi: u64, va: u64, vb: u64, ck: u64) -> (u64, u64, u64) {
+    if !key_eq(key(oi), m.wrapping_add(MC_ORACLE)) || !key_eq(key(va), m.wrapping_add(MC_VAULT_A)) || !key_eq(key(vb), m.wrapping_add(MC_VAULT_B)) { return (0, 0, R_BAD_ORACLE); }
+    if !key_eq(owner(oi), ray_clmm_id()) || !key_eq(owner(va), ray_clmm_id()) || !key_eq(key(ck), clock_id()) { return (0, 0, R_BAD_ORACLE); }
+    if dlen(oi) < CL_POOL_LEN || dlen(va) < CL_OBS_LEN || dlen(ck) < 40 { return (0, 0, R_BAD_ORACLE); }
+    let d = dat(oi);
+    let o = dat(va);
+    if !key_eq(o.wrapping_add(19), key(oi)) || load_u8(o.wrapping_add(8)) != 1 { return (0, 0, R_BAD_ORACLE); }
+    // swaps disabled in the pool or token transfers paused: the price is frozen, the mark must age
+    if (load_u8(d.wrapping_add(389)) & 16) != 0 || mint_paused(vb) { return (0, 0, R_STALE); }
+    let now = load_u64(dat(ck).wrapping_add(32));
+    if (now >> 40) != 0 || now <= CL_WINDOW { return (0, 0, R_STALE); }
+    let start = now.wrapping_sub(CL_WINDOW);
+    let mut idx = load_u16(o.wrapping_add(17)) as u64;
+    if idx >= 100 { return (0, 0, R_BAD_ORACLE); }
+    let mut at = clmm_rec(o, idx);
+    let mut ts = load_u32(at) as u64;
+    if ts.wrapping_add(CL_MAX_AGE) < now { return (0, 0, R_STALE); }
+    let mut n: u64 = 0;
+    let mut total: u64 = 0;
+    if now > ts {
+        // since the last record the pool stands at tick_current
+        let w = min64(now.wrapping_sub(ts), CL_WINDOW);
+        clmm_seg(0, (load_u32(d.wrapping_add(269)) as i32) as i64, w);
+        n = 1;
+        total = w;
+    }
+    let mut k: u64 = 0;
+    while ts > start && k < 99 {
+        idx = if idx == 0 { 99 } else { idx.wrapping_sub(1) };
+        let pa = clmm_rec(o, idx);
+        let pts = load_u32(pa) as u64;
+        if pts == 0 || pts >= ts { return (0, 0, R_STALE); } // not enough history
+        // the pool itself keeps the cumulative with wrapping arithmetic
+        let dc = load_u64(at.wrapping_add(4)).wrapping_sub(load_u64(pa.wrapping_add(4))) as i64;
+        let w = ts.wrapping_sub(max64(pts, start));
+        clmm_seg(n, dc / (ts.wrapping_sub(pts) as i64), w);
+        n = n.wrapping_add(1);
+        total = total.wrapping_add(w);
+        ts = pts;
+        at = pa;
+        k = k.wrapping_add(1);
+    }
+    if ts > start { return (0, 0, R_STALE); }
+    let mut acc: u64 = 0;
+    let mut i: u64 = 0;
+    let mut med: i64 = 0;
+    while i < n {
+        let p = CL_SEG.wrapping_add(i.wrapping_mul(16));
+        med = load_u64(p) as i64;
+        acc = acc.wrapping_add(load_u64(p.wrapping_add(8)));
+        if acc.wrapping_mul(2) >= total { break; }
+        i = i.wrapping_add(1);
+    }
+    // usd * 1e6 per whole token = raw ratio * 10^dec0 (USDC has 6 decimals)
+    let mul = pow10(load_u8(d.wrapping_add(233)) as u64);
+    let px = clmm_tick_px(med, mul);
+    let s: u128 = (load_u64(d.wrapping_add(253)) as u128) | ((load_u64(d.wrapping_add(261)) as u128) << 64);
+    if px == 0 || s == 0 || (s >> 82) != 0 { return (0, 0, R_BAD_ORACLE); }
+    let s32: u128 = s >> 32;
+    let spot: u128 = (((s32 * s32) >> 32) * (mul as u128)) >> 32;
+    if spot == 0 || spot > 1_000_000_000_000 { return (0, 0, R_BAD_ORACLE); }
+    store_u64(CL_SPOT, spot as u64);
+    // USDC (raw) needed to move the spot by 1%: L * sqrtP * (sqrt(1.01) - 1), about L * sqrtP / 200
+    let lh = load_u64(d.wrapping_add(245));
+    let l: u128 = if lh != 0 { 0xFFFFFFFFFFFFFFFFu128 } else { load_u64(d.wrapping_add(237)) as u128 };
+    let liq: u128 = ((l * s32) >> 32) / 200;
+    if (liq >> 63) != 0 { return (px, 0x7FFFFFFFFFFFFFFF, 0); }
+    (px, liq as u64, 0)
+}
+
+// at creation: pool / observation / mint relations; the collateral must be USDC = mint_1
+fn bind_clmm(m: u64, oi: u64, va: u64, vb: u64, quote: u64) -> u64 {
+    let d = dat(oi);
+    if !key_eq(owner(oi), ray_clmm_id()) || dlen(oi) != CL_POOL_LEN || load_u64(d) != 0x46dec3d7f5e3edf7 { return R_BAD_ORACLE; }
+    if !key_eq(owner(va), ray_clmm_id()) || dlen(va) != CL_OBS_LEN || load_u64(dat(va)) != 0x84a5098135c5ae7a { return R_BAD_ORACLE; }
+    if !key_eq(d.wrapping_add(201), key(va)) || !key_eq(d.wrapping_add(73), key(vb)) { return R_BAD_ORACLE; }
+    if !key_eq(d.wrapping_add(105), usdc_mint()) || !key_eq(key(quote), usdc_mint()) { return R_BAD_QUOTE; }
+    if load_u8(d.wrapping_add(233)) > 9 || load_u8(d.wrapping_add(234)) != 6 || ld(m, MC_SCALE) != 1 { return R_BAD_PARAMS; }
+    memcpy(m.wrapping_add(MC_VAULT_A), key(va), 32);
+    memcpy(m.wrapping_add(MC_VAULT_B), key(vb), 32);
+    memcpy(m.wrapping_add(MC_FEED), key(vb), 32);
+    0
+}
+
+// |spot - mark| in bps, rounded up. Both prices are at most 1e12, so diff * 10_000 fits u64
+fn clmm_gap(spot: u64, mark: u64) -> u64 {
+    let d = if spot > mark { spot.wrapping_sub(mark) } else { mark.wrapping_sub(spot) };
+    if mark == 0 { return BPS; }
+    (d.wrapping_mul(BPS) / mark).wrapping_add(1)
+}
+
+// the median lags behind the pool, so the trader gets the worse of (mark, spot): extra bps for this side
+fn clmm_extra(m: u64, mark: u64, side: u64) -> u64 {
+    if !is_clmm(m) { return 0; }
+    let spot = ld(m, MC_LAST_PX);
+    if (side == 0) != (spot > mark) { return 0; }
+    clmm_gap(spot, mark)
+}
+
+// otype 6: may a position grow now? 0 or an error
+fn clmm_open(m: u64, mk: u64) -> u64 {
+    if !is_clmm(m) { return 0; }
+    if ld(mk, MK_LAST_ORACLE) != slot() { return R_STALE; } // crank in the same slot (same tx)
+    if clmm_gap(ld(m, MC_LAST_PX), ld(mk, MK_MARK)) > CL_MAX_GAP { return R_ORACLE_GAP; }
+    let lq = ld(m, MC_LAST_LIQ);
+    if lq < CL_MIN_LIQ || lq < ld(m, MC_THIN_LIQ) { return R_NO_LIQ; }
+    0
+}
+
+fn is_clmm(m: u64) -> bool { load_u8(m.wrapping_add(MC_OTYPE)) == 6 }
+
+fn oracle_price(m: u64, oi: u64, va: u64, vb: u64, ck: u64) -> (u64, u64, u64) {
+    let ot = load_u8(m.wrapping_add(MC_OTYPE));
+    if ot == 1 { pyth_price(m, oi) } else if ot == 6 { clmm_price(m, oi, va, vb, ck) } else { pool_price(m, oi, va, vb) }
 }
 
 // at creation: locate the pool vaults from the DEX layout (checked against mainnet)
@@ -496,7 +692,7 @@ fn risk_params(max_lev: u64) -> (u64, u64, u64, u64) {
 }
 
 // ================================================================ op 2 CreateMarket
-// [creator S W, cfg W, mcfg W, core, dex W, core_mkt W, house W, mint, auth, sys, oracle, vault_a, vault_b]
+// [creator S W, cfg W, mcfg W, core, dex W, core_mkt W, house W, mint, auth, sys, oracle, vault_a, vault_b (, clock: otype 6)]
 // data [2, otype u8, scale_exp u8, max_lev u16, start_lev u16, thin_lev u16, spread_bps u16, skew_bps u16,
 //       fund_k_bps u16, trade_fee_bps u16, max_front_bps u16, ins_per_lev u64, thin_liq u64, depth u64,
 //       max_oi u64, min_mm u64, max_stale u64, ins_cooldown u64, feed_id(32)]   = 1+2+16+56+32 = 107... see below
@@ -566,15 +762,20 @@ fn create_market(n: u64) -> u64 {
     if otype == 1 {
         store_u8(m.wrapping_add(MC_KIND), 0);
         memcpy(m.wrapping_add(MC_FEED), x.wrapping_add(83), 32);
+    } else if otype == 6 {
+        if n < 14 { return E_KEYS; }
+        store_u8(m.wrapping_add(MC_KIND), 0);
+        let b = bind_clmm(m, 10, 11, 12, 7);
+        if b != 0 { return b; }
     } else {
         store_u8(m.wrapping_add(MC_KIND), 1);
         let b = bind_pool(m, 10, 11, 12, 7);
         if b != 0 { return b; }
         memcpy(m.wrapping_add(MC_FEED), key(7), 32);
     }
-    let (px, liq, e) = oracle_price(m, 10, 11, 12);
+    let (px, liq, e) = oracle_price(m, 10, 11, 12, 13);
     if e != 0 { return e; }
-    st(m, MC_LAST_PX, px);
+    st(m, MC_LAST_PX, if otype == 6 { load_u64(CL_SPOT) } else { px });
     st(m, MC_LAST_LIQ, liq);
     // insurance pool (InsuranceModule): PDA ["ins_pool", mkt, cooldown_le (, delay_le)]
     seed2(0, "ins_pool".as_ptr(), 8);
@@ -683,7 +884,7 @@ fn leg_pos(f: u64, mid: u64) -> (u64, bool) {
 }
 
 // ================================================================ op 4 Crank (keeper, any signer)
-// [cranker S, cfg, mcfg W, core, core_mkt W, auth, house, oracle, vault_a, vault_b]  data [4]
+// [cranker S, cfg, mcfg W, core, core_mkt W, auth, house, oracle, vault_a, vault_b (, clock: otype 6)]  data [4]
 fn crank(n: u64) -> u64 {
     if n < 10 { return E_KEYS; }
     let l = load_cfg(1);
@@ -697,8 +898,12 @@ fn crank(n: u64) -> u64 {
     if !key_eq(key(4), m.wrapping_add(MC_CORE_MKT)) || !key_eq(key(6), m.wrapping_add(MC_HOUSE)) { return R_BAD_PARAMS; }
     let ca = check_auth(5);
     if ca != 0 { return ca; }
-    let (target, liq, e) = oracle_price(m, 7, 8, 9);
+    let clmm = is_clmm(m);
+    if clmm && n < 11 { return E_KEYS; }
+    let (target, liq, e) = oracle_price(m, 7, 8, 9, 10);
     if e != 0 { return e; }
+    // the spot is refreshed even if the mark was already updated in this slot
+    if clmm { st(m, MC_LAST_PX, load_u64(CL_SPOT)); st(m, MC_LAST_LIQ, liq); }
     let mk = dat(4);
     let old = ld(mk, MK_MARK);
     let last = ld(mk, MK_LAST_ORACLE);
@@ -742,7 +947,7 @@ fn crank(n: u64) -> u64 {
     seeds_auth();
     let r = xcall(core_id(), 2, 18, 1);
     if r != 0 { return r; }
-    st(m, MC_LAST_PX, target);
+    if !clmm { st(m, MC_LAST_PX, target); }
     st(m, MC_LAST_LIQ, liq);
     0
 }
@@ -807,6 +1012,7 @@ fn trade(n: u64) -> u64 {
     if habs1 > hraw0 {
         bps = bps + mdiv(ld(m, MC_SKEW), habs1, ld(m, MC_DEPTH));
     }
+    bps = bps + clmm_extra(m, mark, side);
     let max_bps = ld(mk, MK_IM) - ld(mk, MK_MM);
     if bps >= max_bps { bps = if max_bps > 0 { max_bps - 1 } else { 0 }; }
     let delta = mdiv(mark, bps, BPS);
@@ -842,6 +1048,8 @@ fn trade(n: u64) -> u64 {
     let grew = traw1 > 0 && (traw1 > traw0 || (traw0 > 0 && tlong1 != tlong0));
     if grew {
         if paused { return R_PAUSED; }
+        let oe = clmm_open(m, mk);
+        if oe != 0 { return oe; }
         let f = dat(6);
         let coll = ld(f, PF_CAP) + ld(f, PF_LOCKED);
         let notional = mdiv(traw1, ld(mk, MK_MARK), 1_000_000);

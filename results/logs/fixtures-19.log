@@ -1,4 +1,4 @@
-# 2026-12-21T02:07:43Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so b8bc965544532405; core_stub.so 58417060708530e9; 
+# 2026-12-22T03:09:04Z rattlec 109dccc; ins.so 4a80c2449250328e; vault.so ff546fdd63c1399e; core.so 81f6061afc9e549c; rc.so 69560c7d11243e8c; core_stub.so 58417060708530e9; 
        fx-ins-cancel: 136 bytes match
 OK   ixCancel/dbCancel: code 0, 636 CU
        fx-ins-request: 136 bytes match

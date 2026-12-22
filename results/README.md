@@ -5,7 +5,7 @@ built from a fresh clone with rattlec @109dccc. Reproduce with `bash scripts/tes
 
 ```text
 81f6061afc9e549c891771d90f7eb55701ca52f5592b429277f390b001d465b6  core.so   (mainnet 8HB9vGNy…)
-b8bc965544532405988bea4645392773a7b972beaefb46bd54396a43c1141832  rc.so     (mainnet 3hAhBKY6…)
+69560c7d11243e8ce61955e51628af532bba4eccd17caf26303b21aee3ed8a5d  rc.so     (mainnet 3hAhBKY6…)
 4a80c2449250328e98c8afc2246a4c95177485d36c9a83dd10ce1842b315516a  ins.so    (mainnet 2FwTHJz1…)
 ff546fdd63c1399e4923e2016523c716b64f2bd5ffb643f15792eb89ca92373f  vault.so
 ```

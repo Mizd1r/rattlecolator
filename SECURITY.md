@@ -16,7 +16,7 @@ platform can be paused on-chain while a fix is prepared; closing positions and w
 | Program | Address | Executable sha256 |
 |---|---|---|
 | Core | `8HB9vGNy1Fe24CVDQvD8uxwGz2doPdEypVAfDcGzK8tN` | `a494e5e8604dff71b9c7c5a23579242c20c96534572ac4557659c24954d1a6e0` |
-| rc | `3hAhBKY6UxcdJTJ6Gs9u76A9WnYzAqys2V5ag2r52DQL` | `f57bbab53964683c9d0adda809be6df9b375a85b962094265637407e416faa9e` |
+| rc | `3hAhBKY6UxcdJTJ6Gs9u76A9WnYzAqys2V5ag2r52DQL` | `8f80f013d4654a4cef689fb4b611fa670d3c9e369807ae66463407cec59eb86e` |
 | ins | `2FwTHJz15NrNL5nWzK5m8YoUtpTyxqJyMDWV4wiEdhyh` | `44a8775c9b5f31bb0d73967039845dd6b03511c30c67b66aa220cf611c1dbfc7` |
 
 Upgrade authority: `8BkFSY6eAz5F2RNFn59FWzQU3Bb9qj4eRkd7FUMvGqVG`. Check the live bytes against this source at any time

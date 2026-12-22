@@ -8,7 +8,7 @@ reproducible, so anyone can rebuild and compare hashes with the bytes on-chain.
 | Program | Address | Executable sha256 |
 |---|---|---|
 | Core (Percolator) | [`8HB9vGNy1Fe24CVDQvD8uxwGz2doPdEypVAfDcGzK8tN`](https://solscan.io/account/8HB9vGNy1Fe24CVDQvD8uxwGz2doPdEypVAfDcGzK8tN) | `a494e5e8604dff71b9c7c5a23579242c20c96534572ac4557659c24954d1a6e0` |
-| rc (platform) | [`3hAhBKY6UxcdJTJ6Gs9u76A9WnYzAqys2V5ag2r52DQL`](https://solscan.io/account/3hAhBKY6UxcdJTJ6Gs9u76A9WnYzAqys2V5ag2r52DQL) | `f57bbab53964683c9d0adda809be6df9b375a85b962094265637407e416faa9e` |
+| rc (platform) | [`3hAhBKY6UxcdJTJ6Gs9u76A9WnYzAqys2V5ag2r52DQL`](https://solscan.io/account/3hAhBKY6UxcdJTJ6Gs9u76A9WnYzAqys2V5ag2r52DQL) | `8f80f013d4654a4cef689fb4b611fa670d3c9e369807ae66463407cec59eb86e` |
 | ins (insurance) | [`2FwTHJz15NrNL5nWzK5m8YoUtpTyxqJyMDWV4wiEdhyh`](https://solscan.io/account/2FwTHJz15NrNL5nWzK5m8YoUtpTyxqJyMDWV4wiEdhyh) | `44a8775c9b5f31bb0d73967039845dd6b03511c30c67b66aa220cf611c1dbfc7` |
 
 ## 1. One command
@@ -50,7 +50,7 @@ compare the first `size of build/core.so` bytes. The file hashes are:
 
 ```text
 81f6061afc9e549c891771d90f7eb55701ca52f5592b429277f390b001d465b6  core.so
-b8bc965544532405988bea4645392773a7b972beaefb46bd54396a43c1141832  rc.so
+69560c7d11243e8ce61955e51628af532bba4eccd17caf26303b21aee3ed8a5d  rc.so
 4a80c2449250328e98c8afc2246a4c95177485d36c9a83dd10ce1842b315516a  ins.so
 ```
 
