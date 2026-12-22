@@ -119,8 +119,9 @@ Logs and details: [results/](results/README.md).
 - **Funds live in Core.** Collateral and insurance are SPL tokens in Core’s vault PDAs and move only through Core’s
   checks (margin, freshness, insurance windows), exactly as in toly’s Lean spec. rc holds no tokens of its own; it
   signs into Core with its PDA after checking the platform rules.
-- **Isolation.** Every market has its own Core market, insurance pool and house book. Liquidation shortfalls are
-  covered by that market’s fund, then ADL / wind-down inside that market.
+- **Isolation.** Every market has its own Core market, insurance pool and house book. A loss bigger than
+  the trader’s margin is not paid by the fund automatically: the liquidation waits until the missing amount is added, or
+  the market winds down and profits are paid from what the losing side paid, possibly only in part.
 - **Admin powers are narrow.** The admin can pause the platform or a market (closing positions and withdrawing still
   work), change the fee split (the three shares must sum to 100%), oracle staleness limits and market leverage (never
   above the market’s original margin requirement), and hide markets in the app. No instruction lets the admin move

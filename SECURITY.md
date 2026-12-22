@@ -32,9 +32,10 @@ insurance draw windows and the LP withdrawal queue, as specified in toly’s `pe
 and buffer authority in Core, so Core accepts rc’s CPI only after rc has checked its own rules: user signature and the
 trader PDA `["tp", dex, user]`, oracle reads and price limits, leverage caps, pause flags.
 
-**Isolation.** Each market is its own Core market with its own insurance pool and house portfolio. A shortfall is
-covered by that market’s fund first, then by ADL and wind-down inside the same market. One market cannot spend another
-market’s insurance.
+**Isolation.** Each market is its own Core market with its own insurance pool and house portfolio. A loss
+bigger than the trader’s margin is not paid by the fund automatically: the liquidation waits until the missing amount is
+added, or the market winds down and profits are paid from what the losing side paid, possibly only in part. The fund can
+lose money on profits it paid early. One market cannot spend another market’s insurance.
 
 **Roles.**
 
