@@ -1,0 +1,40 @@
+-- The price of a Meteora DAMM v2 pool, from its square root in 64 fractional bits. No axioms.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌/◌, ◌^◌, ◌≤◌
+from native.Nat use div-mul-le_self, mul-le-mul, mul-le-mul_right
+
+-- The market's token is the pool's first: unit * 2^128 / s^2, rounded down twice.
+pub first-below :
+  (unit s : ℕ) →
+  2 ^ 64 * unit / s * 2 ^ 64 / s * s * s ≤ unit * 2 ^ 128
+first-below unit s =
+  let half : ℕ = 2 ^ 64 * unit / s in
+  let price : ℕ = half * 2 ^ 64 / s in
+  let one : price * s * s ≤ half * 2 ^ 64 * s = mul-le-mul_right s (div-mul-le_self (half * 2 ^ 64) s) in
+  let two : half * s ≤ 2 ^ 64 * unit = div-mul-le_self (2 ^ 64 * unit) s in
+  omega (one, two)
+
+-- The market's token is the pool's second: unit * s^2 / 2^128, rounded down twice.
+pub second-below :
+  (unit s : ℕ) →
+  s * unit / 2 ^ 64 * s / 2 ^ 64 * 2 ^ 128 ≤ s * s * unit
+second-below unit s =
+  let half : ℕ = s * unit / 2 ^ 64 in
+  let one : half * s / 2 ^ 64 * 2 ^ 64 ≤ half * s = div-mul-le_self (half * s) (2 ^ 64) in
+  let two : half * 2 ^ 64 * s ≤ s * unit * s = mul-le-mul_right s (div-mul-le_self (s * unit) (2 ^ 64)) in
+  omega (one, two)
+
+-- The spot price of a Raydium CLMM pool: unit * s^2 / 2^128, rounded down three times.
+pub spot-below :
+  (unit s : ℕ) →
+  s / 2 ^ 32 * (s / 2 ^ 32) / 2 ^ 32 * unit / 2 ^ 32 * 2 ^ 128 ≤ s * s * unit
+spot-below unit s =
+  let root : ℕ = s / 2 ^ 32 in
+  let square : ℕ = root * root / 2 ^ 32 in
+  let small : root * 2 ^ 32 ≤ s = div-mul-le_self s (2 ^ 32) in
+  let one : square * unit / 2 ^ 32 * 2 ^ 32 ≤ square * unit = div-mul-le_self (square * unit) (2 ^ 32) in
+  let two : square * 2 ^ 32 * unit ≤ root * root * unit =
+    mul-le-mul_right unit (div-mul-le_self (root * root) (2 ^ 32)) in
+  let three : root * 2 ^ 32 * (root * 2 ^ 32) ≤ s * s = mul-le-mul small small in
+  let four : root * 2 ^ 32 * (root * 2 ^ 32) * unit ≤ s * s * unit = mul-le-mul_right unit three in
+  omega (one, two, four)

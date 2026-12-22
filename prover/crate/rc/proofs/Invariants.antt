@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, ℕ, ◌<◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.rc.crate.given use clmm_price-given, clmm_tick_px-given, liquidate_vs_house-given, pow10-given, risk_params-given
+from RattleGenerated.Prelude use ⊤
+from std.Path use ◌≡◌
+
+abbrev pub pow10 {𝓁} : pow10-given {𝓁, _}
+pow10 = record { loop-i = λ now. (now.r ≡ 10 ^ now.i) × (now.i ≤ now.e) }
+
+-- Each step multiplies by less than one.
+abbrev pub clmm_tick_px {𝓁} : clmm_tick_px-given {𝓁, _}
+clmm_tick_px = record { loop-i = λ now. now.v ≤ 2 ^ 64 }
+
+-- The segments cover everything from `ts` on, and one more is stored with each step back.
+abbrev pub clmm_price {𝓁} : clmm_price-given {𝓁, _}
+clmm_price = record {
+  loop-ts = λ now. (now.total + max now.ts now.start ≡ now.total-initial + max now.ts-initial now.start) × (now.n ≤ now.k + 1) × (now.k ≤ 99) × (now.idx < 100);
+  loop-i = λ _. ⊤;
+}
+
+abbrev pub risk_params {𝓁} : risk_params-given {𝓁, _}
+risk_params = record {
+  loop-mv = λ now. (now.mv ≤ 1500) × (now.mv ≤ now.im - now.mm) × (1 ≤ now.max_lev → now.max_lev ≤ 50 → 1 ≤ now.mv);
+}
+
+abbrev pub liquidate_vs_house {𝓁} : liquidate_vs_house-given {𝓁, _}
+liquidate_vs_house = record { loop-i = λ now. now.li ≤ 8; loop-k = λ now. 13 ≤ now.k }

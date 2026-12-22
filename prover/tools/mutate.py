@@ -2,9 +2,11 @@
 """Checks that the contracts have teeth: breaks the CODE (not the contract) in a copy of the crate and expects a refusal.
 
     mutate.py CRATES WORK_COPY COMMAND...     COMMAND gets the bazel target as its last argument and runs in the copy
+    ONLY=rc mutate.py ...                     one crate only (ins, core_perc or rc)
 
 tools/mutants.sh runs it. A mutant that the prover accepts means that no contract covers the broken line.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -14,6 +16,7 @@ from pathlib import Path
 crates, work, command = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
 INS, LAY = "ins/src/lib.rt", "ins/src/layout.rt"
 CORE, KERN = "core_perc/src/lib.rt", "core_perc/src/kern.rt"
+RC = "rc/src/lib.rt"
 
 MUTANTS = [
     (LAY, "if a > u64::MAX - b { u64::MAX } else { a + b }", "if a > u64::MAX - b { a } else { a + b }", "sat_add"),
@@ -75,14 +78,104 @@ MUTANTS = [
     (CORE, "let rem = free_cap - amount;", "let rem = free_cap;", "withdraw_collateral: rest not reduced"),
     (CORE, "let rem_raw = raw_b - raw_close;", "let rem_raw = raw_b;", "liquidate: rest of the position"),
     (CORE, "let rem_oi = min_oi - eff;", "let rem_oi = min_oi;", "liquidate: rest of the open interest"),
+    # ---------------- rc: arithmetic and fees
+    (RC, "{ if a < b { a } else { b } }", "{ if a < b { b } else { a } }", "rc min64"),
+    (RC, "{ if a > b { a } else { b } }", "{ if a > b { b } else { a } }", "rc max64"),
+    (RC, "{ ((a as u128) * (b as u128) / (d as u128)) as u64 }", "{ (((a as u128) * (b as u128) + 1) / (d as u128)) as u64 }", "rc mdiv: rounded up"),
+    (RC, "while i < e {", "while i + 1 < e {", "pow10: one power less"),
+    (RC, "let pb = load_u16(x.wrapping_add(5)) as u64;\n    if cb + ib + pb != BPS {", "let pb = load_u16(x.wrapping_add(5)) as u64;\n    if cb + ib + pb > BPS {", "init_config: shares not equal to 100%"),
+    (RC, "let pb = load_u16(x.wrapping_add(6)) as u64;\n        if cb + ib + pb != BPS {", "let pb = load_u16(x.wrapping_add(6)) as u64;\n        if cb + ib + pb < BPS {", "set_config: shares above 100%"),
+    (RC, "if md > BPS || bo > BPS {", "if md > BPS {", "set_tier: bonus above 100%"),
+    (RC, "mdiv(avail, creator_bps + bonus, BPS)", "mdiv(avail, creator_bps + bonus + 1, BPS)", "claim_fees: one extra bps for the creator"),
+    (RC, "mdiv(avail, creator_bps + bonus, BPS)", "mdiv(avail, creator_bps + bonus, BPS - 1)", "claim_fees: creator share of a smaller whole"),
+    (RC, "mdiv(avail, platform_bps - bonus, BPS)", "mdiv(avail, platform_bps, BPS)", "claim_fees: bonus not taken from the platform share"),
+    (RC, "mdiv(avail, platform_bps - bonus, BPS)", "(mdiv(avail, platform_bps - bonus, BPS) / 2)", "claim_fees: half for the platform, the rest to the fund"),
+    (RC, "let is = avail - cs - ps;", "let is = avail - cs;", "claim_fees: platform share paid twice"),
+    (RC, "let is = avail - cs - ps;", "let is = (avail - cs - ps) / 2;", "claim_fees: part of the fee lost"),
+    (RC, "if disc > max_disc {", "if disc > max_disc + 1 {", "trade: discount above the allowed one"),
+    (RC, "mdiv(fee, disc, 2 * BPS)", "mdiv(fee, disc, BPS)", "trade: refund from the whole fee, not from half"),
+    # ---------------- rc: price
+    (RC, "if age > max_age {", "if age > max_age + 1 {", "pyth: stale price"),
+    (RC, "if conf_bps > max_conf {", "if conf_bps > max_conf + 1 {", "pyth: wide confidence"),
+    (RC, "pow10((0 - e6) as u64)", "pow10((1 - e6) as u64)", "pyth: wrong power, negative exponent"),
+    (RC, "{ p * pow10(e6 as u64) * scale }", "{ p * pow10(e6 as u64) }", "pyth: scale lost"),
+    (RC, "if qres == 0 { return (0, 0, R_NO_LIQ); }", "", "pool_price: empty liquidity"),
+    (RC, "        if px == 0 || px > 1_000_000_000_000 {", "        if px == 0 {", "pool_price: DAMM without the upper bound"),
+    (RC, "* (scale as u128) / (qres as u128);\n    if px == 0 || px > 1_000_000_000_000 {", "* (scale as u128) / (qres as u128);\n    if px > 1_000_000_000_000 {", "pool_price: zero price"),
+    (RC, "let px: u128 = (bres as u128) * 1_000_000u128 * (scale as u128) / (qres as u128);", "let px: u128 = (bres as u128) * 1_000_000u128 * (scale as u128) / (qres as u128) + 1;", "pool_price: one unit too many"),
+    (RC, "let px: u128 = if !flipped {", "let px: u128 = if flipped {", "pool_price: DAMM sides swapped"),
+    (RC, "if px > 1_000_000_000_000 { return 0; }", "", "clmm_tick_px: without the upper bound"),
+    (RC, "let px: u128 = if t < 0 {", "let px: u128 = if t > 0 {", "clmm_tick_px: tick sign"),
+    (RC, "let mut v: u128 = 1u128 << 64;", "let mut v: u128 = 1u128 << 65;", "clmm_tick_px: scale"),
+    (RC, "let w = min64(now.wrapping_sub(ts), CL_WINDOW);", "let w = now.wrapping_sub(ts);", "clmm_price: weight of the last price above the window"),
+    (RC, "ts.wrapping_sub(max64(pts, start));", "ts.wrapping_sub(pts);", "clmm_price: weight outside the window"),
+    (RC, "    if ts > start { return (0, 0, R_STALE); }", "", "clmm_price: window not filled"),
+    (RC, "if idx == 0 { 99 }", "if idx == 0 { 100 }", "clmm_price: record outside the ring"),
+    (RC, "while ts > start && k < 99 {", "while ts > start && k < 100 {", "clmm_price: 101 segments"),
+    (RC, "if px == 0 || s == 0 ||", "if s == 0 ||", "clmm_price: zero price"),
+    (RC, "* (mul as u128)) >> 32;", "* (mul as u128)) >> 31;", "clmm_price: spot doubled"),
+    (RC, "if spot == 0 || spot > 1_000_000_000_000 {", "if spot == 0 {", "clmm_price: spot without the upper bound"),
+    (RC, "((l * s32) >> 32) / 200;", "((l * s32) >> 32) / 20;", "clmm_price: liquidity 10 times too high"),
+    (RC, "/ mark).wrapping_add(1)", "/ mark)", "clmm_gap: rounded down"),
+    (RC, "if spot > mark { spot.wrapping_sub(mark) }", "if spot > mark { spot.wrapping_sub(mark) / 2 }", "clmm_gap: half of the gap"),
+    (RC, "const CL_MAX_GAP: u64 = 100;", "const CL_MAX_GAP: u64 = 101;", "clmm_open: gap above 1%"),
+    (RC, "if (side == 0) != (spot > mark) {", "if (side == 0) == (spot > mark) {", "clmm_extra: charge on the wrong side"),
+    # ---------------- rc: market parameters and leverage
+    (RC, "let im = BPS / max_lev;", "let im = BPS / max_lev / 2;", "risk_params: half the initial margin"),
+    (RC, "let mm = im / 2;", "let mm = im / 3;", "risk_params: lower maintenance margin"),
+    (RC, "let liq = mm / 5;", "let liq = mm / 4;", "risk_params: higher penalty"),
+    (RC, "min64(1500, im - mm)", "min64(1501, im - mm)", "risk_params: step above 15%"),
+    (RC, "if k5 + l5 <= mm && mm + mv <= im { break; }", "if k5 <= mm && mm + mv <= im { break; }", "risk_params: penalty not counted"),
+    (RC, "        mv -= 1;", "        mv -= mv;", "risk_params: the price can freeze"),
+    (RC, "max_lev >= 1 && max_lev <= 50 &&", "max_lev >= 1 &&", "create_market: leverage above 50"),
+    (RC, "start_lev <= max_lev &&", "", "create_market: starting leverage above the maximum"),
+    (RC, "sexp <= 12 &&", "sexp <= 13 &&", "create_market: scale"),
+    (RC, "&& max_fund <= 1000)", ")", "create_market: funding cap"),
+    (RC, "if lim > maxl { lim = maxl; }", "", "lev_limit: above the maximum"),
+    (RC, "if lim > thin_lev {", "if lim < thin_lev {", "lev_limit: a thin pool raises leverage"),
+    (RC, "(lim as u128) * (coll as u128) {", "(lim as u128) * (coll as u128) + 1 {", "trade: leverage above the limit"),
+    (RC, "mdiv(traw1, trade_mark, 1_000_000)", "mdiv(traw1, trade_mark, 2_000_000)", "trade: position value halved"),
+    # ---------------- rc: price movement and funding
+    (RC, "{ raw_mm >> 1 }", "{ raw_mm + 1 }", "crank: step limit too high"),
+    (RC, "{ newp = old + max_allowed; }", "{ newp = old + max_allowed + 1; }", "crank: step up above the limit"),
+    (RC, "{ newp = old - max_allowed; }", "{ newp = old - max_allowed - 1; }", "crank: step down above the limit"),
+    (RC, "if target > old + max_allowed {", "if target > old {", "crank: overshoots the oracle price"),
+    (RC, "let rate = min64(mdiv(ld(m, MC_FUND_K), hraw, ld(m, MC_DEPTH)), max_fund);", "let rate = mdiv(ld(m, MC_FUND_K), hraw, ld(m, MC_DEPTH));", "crank: rate without the cap"),
+    (RC, "fe6 = min64(want, min64(rem, cap));", "fe6 = min64(want, cap);", "crank: funding above the step limit"),
+    (RC, "fe6 = min64(want, min64(rem, cap));", "fe6 = min64(rem, cap);", "crank: funding above the rate"),
+    (RC, "let dt = min64(cur - last, SLOTS_8H * 10);", "let dt = cur - last;", "crank: time without the cap"),
+    (RC, "if hlong { fsign = 1; }", "if !hlong { fsign = 1; }", "crank: the wrong side pays"),
+    # ---------------- rc: trade price
+    (RC, "if buy { hs0 - (qty as i128) } else { hs0 + (qty as i128) }", "if buy { hs0 + (qty as i128) } else { hs0 - (qty as i128) }", "trade: house book moves the wrong way"),
+    (RC, "{ (0 - hs1) as u64 }", "{ (1 - hs1) as u64 }", "trade: absolute size of the house position"),
+    (RC, "{ max_bps - 1 }", "{ max_bps }", "trade: price offset reaches the limit"),
+    (RC, "let delta = mdiv(mark, bps, BPS);", "let delta = mdiv(mark, bps, BPS) + 1;", "trade: offset above the rate"),
+    (RC, "let px = if buy { mark + delta } else { mark - delta };", "let px = if buy { mark - delta } else { mark + delta };", "trade: offset in favour of the trader"),
+    (RC, "if buy && px > limit { return R_SLIPPAGE; }", "", "trade: buy above the price limit"),
+    (RC, "if !buy && px < limit { return R_SLIPPAGE; }", "", "trade: sell below the price limit"),
+    # ---------------- rc: liquidation
+    (RC, "if !(eq < need) {", "if !(eq <= need) {", "liquidate: healthy position"),
+    (RC, "if raws == 0 || oi >= raws { raw_b }", "if raws == 0 || oi >= raws { raws }", "liquidate: closed more than the position"),
+    (RC, "let fee = min64(full_fee, cap);", "let fee = full_fee;", "liquidate: penalty above the collateral left"),
+    (RC, "mdiv(q, liq_mark, 1_000_000)", "mdiv(q, liq_mark, 100_000)", "liquidate: position value too high"),
+    (RC, "    if li == 8 { return R_BAD_PARAMS; }", "", "liquidate: read past the end of the portfolio"),
+    # ---------------- rc: CPI tables
+    (RC, "while k < n && s < 15 {", "while k < n && s < 21 {", "trade: more than 20 accounts in the CPI"),
+    (RC, "let mut s: u64 = 7;\n    while k < n && s < 18 {", "let mut s: u64 = 7;\n    while k < n && s < 21 {", "withdraw: more than 20 accounts in the CPI"),
+    (RC, "let mut k: u64 = 13;\n    while k < n && s < 18 {", "let mut k: u64 = 13;\n    while k < n && s < 21 {", "liquidate: more than 20 accounts in the CPI"),
+    (RC, "while k < n && k < 24 {", "while k < n && k < 28 {", "liquidate vs house: more than 20 accounts in the CPI"),
+    (RC, "seed2(3, X_TMP + 16, 8); 4 }", "seed2(4, X_TMP + 16, 8); 4 }", "create_market: a fifth seed"),
 ]
 
-# This goal is closed by a hand-written proof, so the prover complains about the proof and prints no open goal.
-# The counterexample shows that the contract is false for the broken code.
+# These goals are closed by a hand-written proof, so the prover complains about the proof and prints no open goal.
+# The counterexamples show that the contract is false for the broken code.
 BY_HAND = {
     "margin_req: margin below the exact value": "counterexample eff = mark = bps = 1: the broken code gives 0 and the contract asks for 1 <= 0",
+    "claim_fees: half for the platform, the rest to the fund": "counterexample avail = 1000000, shares 40% and 40%: the fund gets 400000 and the contract asks for less than 200002",
 }
 
+only = os.environ.get("ONLY")
+MUTANTS = [m for m in MUTANTS if only in (None, m[0].split("/")[0])]
 passed = 0
 survivors, refused_early = [], []
 for path, old, new, name in MUTANTS:
@@ -91,10 +184,11 @@ for path, old, new, name in MUTANTS:
     if text.count(old) != 1:
         print(f"BAD LIST        {name}: the line occurs {text.count(old)} times")
         sys.exit(2)
-    for file in [INS, LAY, CORE, KERN]:
+    for file in [INS, LAY, CORE, KERN, RC]:
         shutil.copyfile(crates / file, work / file)
     (work / path).write_text(text.replace(old, new))
-    target = "//ins:ins" if path.startswith("ins") else "//core_perc:core_perc"
+    crate = path.split("/")[0]
+    target = f"//{crate}:{crate}"
     run = subprocess.run(command + [target], cwd=work, capture_output=True, text=True)
     output = run.stdout + run.stderr
     goals = re.findall(r"^\s+goal ([^,\n]+), line (\d+)", output, re.M)

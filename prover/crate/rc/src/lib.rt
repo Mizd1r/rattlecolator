@@ -1,0 +1,1610 @@
+#![dialect(Rust)]
+//! Rattlecolator platform (rc) in Rattle: markets, oracle, vAMM, leverage, pause, fees, closing.
+//!
+//! rc never touches money itself: all funds sit in Percolator Core (programs/core); rc only
+//! signs with its PDA `auth` where Core requires the signature of the portfolio owner / oracle /
+//! fee recipient / bufferAuth, and checks the platform rules before and after each CPI into Core.
+//!
+//!   PDA rc: cfg ["cfg"], auth ["auth"], mcfg ["mcfg", core_mkt], house ["hp", core_mkt],
+//!           trader ["tp", dex, user], dex ["dex", mint].
+//!   Trader portfolios and the market's house portfolio: owner in Core = auth (signed by rc).
+//!   The trader's counterparty = the market's house portfolio; vAMM price = mark ± (spread + skew impact).
+//!   Keeper (oracle/funding crank, liquidations, fees) = any signer, gas only.
+//!
+//! ops: 0 InitConfig, 1 SetConfig, 2 CreateMarket, 3 InitDex, 4 Crank, 5 Trade, 6 InitTrader,
+//!      7 Withdraw, 8 Liquidate, 9 ClaimFees, 10 SetMarket, 11 HouseWithdraw, 12 CloseMarket,
+//!      13 CloseTrader, 14 Sweep, 15 SetTier (tier attestor: fee discount, creator boost).
+
+use sol::*;
+
+// path
+mod cpi;
+use cpi::*;
+// path
+mod accounts;
+use accounts::*;
+
+// ---- rc errors (6000+), so they never collide with Core codes (100..131)
+const E_IXDATA: u64 = 0x3_0000_0000;
+const E_ACCDATA: u64 = 0x4_0000_0000;
+const E_SIG: u64 = 0x8_0000_0000;
+const E_KEYS: u64 = 0xb_0000_0000;
+const E_OWNER: u64 = 0x12_0000_0000;
+const R_UNAUTH: u64 = 6001;      // not admin / not creator
+const R_PAUSED: u64 = 6002;      // paused: positions can only be reduced
+const R_BAD_PDA: u64 = 6003;     // address is not the expected PDA
+const R_BAD_ORACLE: u64 = 6004;  // no supported pool / feed, or the wrong one
+const R_STALE: u64 = 6005;       // Pyth feed stale / confidence too wide
+const R_NO_LIQ: u64 = 6006;      // no liquidity in the pool
+const R_LEVERAGE: u64 = 6007;    // market leverage limit exceeded
+const R_SLIPPAGE: u64 = 6008;    // price worse than the limit
+const R_BAD_PARAMS: u64 = 6009;
+const R_BAD_DEST: u64 = 6010;    // destination token account has the wrong owner/mint
+const R_CLOSING: u64 = 6011;     // market is closing
+const R_INITED: u64 = 6012;
+const R_BAD_QUOTE: u64 = 6013;   // pool quote is not SOL/USDC
+const R_ORACLE_GAP: u64 = 6014;  // CLMM market: pool spot is too far from the mark, positions can only be reduced
+
+// ---- constants
+const BPS: u64 = 10_000;
+const MAGIC_CFG: u32 = 0x47464352;  // "RCFG"
+const MAGIC_MCFG: u32 = 0x4B4D4352; // "RCMK"
+const CFG_SIZE: u64 = 192;
+const MCFG_SIZE: u64 = 448;
+const PFL_SIZE: u64 = 976;
+const DEX_SIZE: u64 = 136;
+const SLOTS_8H: u64 = 72_000;
+// tcfg (PDA ["tier"]): tier attestor (backend key), discount cap, creator boost
+const MAGIC_TIER: u32 = 0x52544352; // "RCTR"
+const TIER_SIZE: u64 = 64;
+const T_ATTESTOR: u64 = 8;
+const T_MAX_DISC: u64 = 40;
+const T_BOOST: u64 = 48;
+const MC_FEE_TO: u64 = 416;   // creator share recipient (0 = the creator)
+const MF_BOOST: u8 = 4;       // MC_FLAGS bit 2: boosted creator share (Pro tier)
+
+// cfg
+const CF_PAUSED: u64 = 4;
+const CF_BUMP: u64 = 5;
+const CF_AUTH_BUMP: u64 = 6;
+const CF_ADMIN: u64 = 8;
+const CF_PLATFORM: u64 = 40;
+const CF_CORE: u64 = 72;
+const CF_INS: u64 = 104;
+const CF_CREATOR_BPS: u64 = 136;
+const CF_INS_BPS: u64 = 144;
+const CF_PLATFORM_BPS: u64 = 152;
+const CF_PYTH_AGE: u64 = 160;
+const CF_MAX_CONF: u64 = 168;
+const CF_MARKETS: u64 = 176;
+
+// mcfg
+const MC_KIND: u64 = 4;       // 0 = USDC linear (Pyth), 1 = in the token (pool, price = token per quote)
+const MC_OTYPE: u64 = 5;      // 1 Pyth, 2 PumpSwap, 3 Raydium CPMM, 4 Raydium AMM v4, 5 Meteora DAMM v2, 6 Raydium CLMM (USDC linear)
+const MC_PAUSED: u64 = 6;
+const MC_FLAGS: u64 = 7;      // bit 0 = closing, bit 1 = base/quote flipped in the pool
+const MC_CORE_MKT: u64 = 8;
+const MC_DEX: u64 = 40;
+const MC_CREATOR: u64 = 72;
+const MC_ORACLE: u64 = 104;
+const MC_VAULT_A: u64 = 136;  // pool vault of the market token
+const MC_VAULT_B: u64 = 168;  // pool vault of the quote (SOL/USDC)
+const MC_HOUSE: u64 = 200;
+const MC_FEED: u64 = 232;     // Pyth feed_id / market mint
+const MC_SCALE: u64 = 264;    // price multiplier (10^s)
+const MC_START_LEV: u64 = 272;
+const MC_MAX_LEV: u64 = 280;
+const MC_INS_PER_LEV: u64 = 288;
+const MC_THIN_LIQ: u64 = 296;
+const MC_THIN_LEV: u64 = 304;
+const MC_SPREAD: u64 = 312;
+const MC_SKEW: u64 = 320;
+const MC_DEPTH: u64 = 328;
+const MC_FUND_K: u64 = 336;
+const MC_LAST_LIQ: u64 = 344;
+const MC_LAST_PX: u64 = 352;  // otype 6: pool SPOT at the last crank; other types: oracle price
+const MC_CREATED: u64 = 360;
+const MC_MAX_FUND: u64 = 368;
+const MC_MID: u64 = 376;      // marketId in Core
+const MC_INS_POOL: u64 = 384; // insurance pool PDA (insuranceAuth in Core)
+
+// Core: offsets (Layout.lean)
+const DX_QUOTE_MINT: u64 = 8;
+const DX_VAULT_PDA: u64 = 40;
+const MK_STATUS: u64 = 4;
+const MK_ID: u64 = 8;
+const MK_DEX: u64 = 16;
+const MK_MARK: u64 = 80;
+const MK_LAST_ORACLE: u64 = 88;
+const MK_IM: u64 = 128;
+const MK_MM: u64 = 136;
+const MK_MAX_MOVE: u64 = 160;
+const MK_INS: u64 = 184;
+const MK_OI_L: u64 = 208;
+const MK_OI_S: u64 = 216;
+const MK_RAW_L: u64 = 224;
+const MK_RAW_S: u64 = 232;
+const MK_REWARD: u64 = 304;
+const MK_FUND_CFG: u64 = 344;
+const PF_LOCKED: u64 = 16;
+const PF_CAP: u64 = 88;
+const LG_ACTIVE: u64 = 0;
+const LG_SIDE: u64 = 1;
+const LG_MID: u64 = 8;
+const LG_RAW: u64 = 48;
+
+// ---- programs
+fn pyth_receiver_id() -> u64 {
+    // rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ
+    sol::address_of(b"\x0c\xb7\xfa\xbb\x52\xf7\xa6\x48\xbb\x5b\x31\x7d\x9a\x01\x8b\x90\x57\xcb\x02\x47\x74\xfa\xfe\x01\xe6\xc4\xdf\x98\xcc\x38\x58\x81")
+}
+fn pumpswap_id() -> u64 {
+    // pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA
+    sol::address_of(b"\x0c\x14\xde\xfc\x82\x5e\xc6\x76\x94\x25\x08\x18\xbb\x65\x40\x65\xf4\x29\x8d\x31\x56\xd5\x71\xb4\xd4\xf8\x09\x0c\x18\xe9\xa8\x63")
+}
+fn ray_cpmm_id() -> u64 {
+    // CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C
+    sol::address_of(b"\xa9\x2a\x5a\x8b\x4f\x29\x59\x52\x84\x25\x50\xaa\x93\xfd\x5b\x95\xb5\xac\xe6\xa8\xeb\x92\x0c\x93\x94\x2e\x43\x69\x0c\x20\xec\x73")
+}
+fn ray_v4_id() -> u64 {
+    // 675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8
+    sol::address_of(b"\x4b\xd9\x49\xc4\x36\x02\xc3\x3f\x20\x77\x90\xed\x16\xa3\x52\x4c\xa1\xb9\x97\x5c\xf1\x21\xa2\xa9\x0c\xff\xec\x7d\xf8\xb6\x8a\xcd")
+}
+fn damm_v2_id() -> u64 {
+    // cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG
+    sol::address_of(b"\x09\x2d\x21\x35\x65\x7a\x15\x9c\x2b\x87\xd4\xb6\x6a\x70\xdb\x8e\x97\x52\x38\x9f\xf7\x6a\xaf\x20\x6c\xed\x06\x3a\x38\xf9\x5a\xed")
+}
+fn ray_clmm_id() -> u64 {
+    // CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK
+    sol::address_of(b"\xa5\xd5\xca\x9e\x04\xcf\x5d\xb5\x90\xb7\x14\xba\x2f\xe3\x2c\xb1\x59\x13\x3f\xc1\xc1\x92\xb7\x22\x57\xfd\x07\xd3\x9c\xb0\x40\x1e")
+}
+fn token22_id() -> u64 {
+    // TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
+    sol::address_of(b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc")
+}
+fn clock_id() -> u64 {
+    // SysvarC1ock11111111111111111111111111111111
+    sol::address_of(b"\x06\xa7\xd5\x17\x18\xc7\x74\xc9\x28\x56\x63\x98\x69\x1d\x5e\xb6\x8b\x5e\xb8\xa3\x9b\x4b\x6d\x5c\x73\x55\x5b\x21\x00\x00\x00\x00")
+}
+fn wsol_mint() -> u64 {
+    // So11111111111111111111111111111111111111112
+    sol::address_of(b"\x06\x9b\x88\x57\xfe\xab\x81\x84\xfb\x68\x7f\x63\x46\x18\xc0\x35\xda\xc4\x39\xdc\x1a\xeb\x3b\x55\x98\xa0\xf0\x00\x00\x00\x00\x01")
+}
+fn usdc_mint() -> u64 {
+    // EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
+    sol::address_of(b"\xc6\xfa\x7a\xf3\xbe\xdb\xad\x3a\x3d\x65\xf3\x6a\xab\xc9\x74\x31\xb1\xbb\xe4\xc2\xd2\xf6\xe0\xe4\x7c\xa6\x02\x03\x45\x2f\x5d\x61")
+}
+fn system_id() -> u64 {
+    sol::address_of(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+}
+
+// ---- own CPI region (more accounts than lib/cpi.rt)
+const X_IX: u64 = 0x3_0000_2000;
+const X_METAS: u64 = 0x3_0000_2040;  // 20 x 16
+const X_INFOS: u64 = 0x3_0000_2200;  // 20 x 56
+const X_DATA: u64 = 0x3_0000_2700;   // 512
+const X_SEEDS: u64 = 0x3_0000_2900;  // 4 x 16
+const X_SIGNERS: u64 = 0x3_0000_2980; // 2 x 16
+const X_SEEDS2: u64 = 0x3_0000_29c0;  // second seed set
+const X_ADDR: u64 = 0x3_0000_2a00;
+const X_BUMP: u64 = 0x3_0000_2a20;
+const X_TMP: u64 = 0x3_0000_2a40;
+
+fn xm(slot: u64, i: u64, w: bool, s: bool) requires { slot < 20 } {
+    let at = X_METAS.wrapping_add(slot.wrapping_mul(16));
+    store_u64(at, key(i));
+    store_u8(at.wrapping_add(8), w as u8);
+    store_u8(at.wrapping_add(9), s as u8);
+}
+fn xi(slot: u64, i: u64) requires { slot < 20 } {
+    let acc = hdr(i);
+    let at = X_INFOS.wrapping_add(slot.wrapping_mul(56));
+    store_u64(at, acc.wrapping_add(ACC_KEY));
+    store_u64(at.wrapping_add(8), acc.wrapping_add(ACC_LAMPORTS));
+    store_u64(at.wrapping_add(16), load_u64(acc.wrapping_add(ACC_DATA_LEN)));
+    store_u64(at.wrapping_add(24), acc.wrapping_add(ACC_DATA));
+    store_u64(at.wrapping_add(32), acc.wrapping_add(ACC_OWNER));
+    store_u64(at.wrapping_add(40), load_u64(entry_after(acc) - 8));
+    store_u8(at.wrapping_add(48), load_u8(acc.wrapping_add(ACC_IS_SIGNER)));
+    store_u8(at.wrapping_add(49), load_u8(acc.wrapping_add(ACC_IS_WRITABLE)));
+    store_u8(at.wrapping_add(50), load_u8(acc.wrapping_add(ACC_EXECUTABLE)));
+}
+// account i in the CPI: meta + info into the slot
+fn xa(slot: u64, i: u64, w: bool, s: bool) requires { slot < 20 } { xm(slot, i, w, s); xi(slot, i); }
+
+// signer seeds: group 0 = auth ["auth", bump]; group 1 (optional) in X_SEEDS2
+fn seeds_auth() {
+    store_u64(X_SEEDS, sol::address_of_str("auth"));
+    store_u64(X_SEEDS + 8, 4);
+    store_u64(X_SEEDS + 16, cfg_dat().wrapping_add(CF_AUTH_BUMP));
+    store_u64(X_SEEDS + 24, 1);
+}
+fn xcall(prog: u64, n: u64, dlen_v: u64, sign_groups: u64) -> u64 {
+    store_u64(X_IX, prog);
+    store_u64(X_IX + 8, X_METAS);
+    store_u64(X_IX + 16, n);
+    store_u64(X_IX + 24, X_DATA);
+    store_u64(X_IX + 32, dlen_v);
+    if sign_groups == 0 { return invoke_signed(X_IX, X_INFOS, n, 0, 0); }
+    store_u64(X_SIGNERS, X_SEEDS);
+    store_u64(X_SIGNERS + 8, 2);
+    if sign_groups == 2 {
+        store_u64(X_SIGNERS + 16, X_SEEDS2);
+        store_u64(X_SIGNERS + 24, load_u64(X_TMP));
+    }
+    invoke_signed(X_IX, X_INFOS, n, X_SIGNERS, sign_groups)
+}
+
+// find the canonical PDA for n seeds in X_SEEDS2 (up to 3) under program prog, into X_ADDR, X_BUMP;
+// appends the bump as seed n and writes the seed count (n+1) to X_TMP
+fn find_pda2(n: u64, prog: u64) -> bool requires { n < 4 } {
+    if try_find_program_address(X_SEEDS2, n, prog, X_ADDR, X_BUMP) != 0 { return false; }
+    store_u64(X_SEEDS2 + 16 * n, X_BUMP);
+    store_u64(X_SEEDS2 + 16 * n + 8, 1);
+    store_u64(X_TMP, n + 1);
+    true
+}
+fn seed2(slot: u64, addr: u64, len: u64) requires { slot < 4 } {
+    store_u64(X_SEEDS2 + 16 * slot, addr);
+    store_u64(X_SEEDS2 + 16 * slot + 8, len);
+}
+
+// ---- cfg (always the account at index CFG_I of the current instruction)
+const CFG_AT: u64 = 0x3_0000_1000;
+fn cfg_dat() -> u64 { load_u64(CFG_AT) }
+fn load_cfg(i: u64) -> u64 {
+    if !key_eq(owner(i), prog_key()) { return E_OWNER; }
+    if dlen(i) != CFG_SIZE || load_u32(dat(i)) != MAGIC_CFG { return E_ACCDATA; }
+    store_u64(CFG_AT, dat(i));
+    0
+}
+fn core_id() -> u64 { cfg_dat().wrapping_add(CF_CORE) }
+fn check_core(i: u64) -> u64 { if key_eq(key(i), core_id()) { 0 } else { R_BAD_PARAMS } }
+// auth: key of account i = PDA ["auth", bump]
+fn check_auth(i: u64) -> u64 {
+    store_u64(X_SEEDS2, sol::address_of_str("auth"));
+    store_u64(X_SEEDS2 + 8, 4);
+    store_u64(X_SEEDS2 + 16, cfg_dat().wrapping_add(CF_AUTH_BUMP));
+    store_u64(X_SEEDS2 + 24, 1);
+    if create_program_address(X_SEEDS2, 2, prog_key(), X_ADDR) != 0 { return R_BAD_PDA; }
+    if key_eq(X_ADDR, key(i)) { 0 } else { R_BAD_PDA }
+}
+fn load_mcfg(i: u64) -> u64 {
+    if !key_eq(owner(i), prog_key()) { return E_OWNER; }
+    if dlen(i) != MCFG_SIZE || load_u32(dat(i)) != MAGIC_MCFG { return E_ACCDATA; }
+    0
+}
+fn is_admin(i: u64) -> bool { signer(i) && key_eq(key(i), cfg_dat().wrapping_add(CF_ADMIN)) }
+fn load_tier(i: u64) -> u64 {
+    if !key_eq(owner(i), prog_key()) { return E_OWNER; }
+    if dlen(i) != TIER_SIZE || load_u32(dat(i)) != MAGIC_TIER { return E_ACCDATA; }
+    0
+}
+// signer s = the attestor from tcfg (account t)
+fn is_attestor(s: u64, t: u64) -> bool { load_tier(t) == 0 && signer(s) && key_eq(key(s), dat(t).wrapping_add(T_ATTESTOR)) }
+fn zero32(p: u64) -> bool { (load_u64(p) | load_u64(p.wrapping_add(8)) | load_u64(p.wrapping_add(16)) | load_u64(p.wrapping_add(24))) == 0 }
+
+fn ld(p: u64, o: u64) -> u64 { load_u64(p.wrapping_add(o)) }
+fn st(p: u64, o: u64, v: u64) { store_u64(p.wrapping_add(o), v); }
+fn min64(a: u64, b: u64) -> u64 ensures { result ≡ min a b } { if a < b { a } else { b } } fn mdiv(a: u64, b: u64, d: u64) -> u64 ensures divisor { 0 < d } ensures below { result * d ≤ a * b } ensures word { result ≡ a * b / d % 2 ^ 64 } ensures exact { a * b / d < 2 ^ 64 → result ≡ a * b / d }
+                                       { ((a as u128) * (b as u128) / (d as u128)) as u64 }
+
+// token account i: owner (the token account's owner field) and mint
+fn tok_owner_is(i: u64, who: u64) -> bool { key_eq(dat(i) + 32, who) }
+fn tok_mint_is(i: u64, mint: u64) -> bool { key_eq(dat(i), mint) }
+fn tok_amount(i: u64) -> u64 { load_u64(dat(i).wrapping_add(64)) }
+fn is_token_prog_owned(i: u64) -> bool {
+    let o = owner(i);
+    // Tokenkeg / Tokenz (the first 8 bytes of both are the same 0x06ddf6e1)
+    load_u32(o) == 0xe1f6dd06 && dlen(i) >= 165
+}
+
+// create account new (rc PDA with seeds X_SEEDS2) of size space owned by owner_ptr
+fn create_pda_account(payer: u64, new: u64, sys: u64, space: u64, owner_ptr: u64) -> u64 {
+    let lamports = rent_minimum(space);
+    store_u32(X_DATA, 0);
+    store_u64(X_DATA + 4, lamports);
+    store_u64(X_DATA + 12, space);
+    memcpy(X_DATA + 20, owner_ptr, 32);
+    xa(0, payer, true, true);
+    xa(1, new, true, true);
+    xi(2, sys);
+    // signed by the X_SEEDS2 group only (no auth): move it into group 0
+    store_u64(X_IX, key(sys));
+    store_u64(X_IX + 8, X_METAS);
+    store_u64(X_IX + 16, 2);
+    store_u64(X_IX + 24, X_DATA);
+    store_u64(X_IX + 32, 52);
+    store_u64(X_SIGNERS, X_SEEDS2);
+    store_u64(X_SIGNERS + 8, load_u64(X_TMP));
+    invoke_signed(X_IX, X_INFOS, 3, X_SIGNERS, 1)
+}
+
+// ================================================================ op 0 InitConfig
+// [admin S W, cfg W, sys]  data [0, creator_bps u16, ins_bps u16, platform_bps u16, platform(32), core(32), ins(32)]
+fn init_config(n: u64) -> u64 {
+    if n < 3 { return E_KEYS; }
+    if !signer(0) { return E_SIG; }
+    if ix_len() < 103 { return E_IXDATA; }
+    if dlen(1) != 0 { return R_INITED; }
+    seed2(0, sol::address_of_str("cfg"), 3);
+    if !find_pda2(1, prog_key()) { return R_BAD_PDA; }
+    if !key_eq(X_ADDR, key(1)) { return R_BAD_PDA; }
+    let bump = load_u8(X_BUMP);
+    let r = create_pda_account(0, 1, 2, CFG_SIZE, prog_key());
+    if r != 0 { return r; }
+    let c = dat(1);
+    store_u32(c, MAGIC_CFG);
+    store_u8(c.wrapping_add(CF_BUMP), bump);
+    seed2(0, sol::address_of_str("auth"), 4);
+    if !find_pda2(1, prog_key()) { return R_BAD_PDA; }
+    store_u8(c.wrapping_add(CF_AUTH_BUMP), load_u8(X_BUMP));
+    memcpy(c.wrapping_add(CF_ADMIN), key(0), 32);
+    let x = ix_data();
+    let cb = load_u16(x.wrapping_add(1)) as u64;
+    let ib = load_u16(x.wrapping_add(3)) as u64;
+    let pb = load_u16(x.wrapping_add(5)) as u64;
+    if cb + ib + pb != BPS { return R_BAD_PARAMS; } prove! { cb + ib + pb ≡ 10000 };
+    st(c, CF_CREATOR_BPS, cb);
+    st(c, CF_INS_BPS, ib);
+    st(c, CF_PLATFORM_BPS, pb);
+    memcpy(c.wrapping_add(CF_PLATFORM), x.wrapping_add(7), 32);
+    memcpy(c.wrapping_add(CF_CORE), x.wrapping_add(39), 32);
+    memcpy(c.wrapping_add(CF_INS), x.wrapping_add(71), 32);
+    st(c, CF_PYTH_AGE, 150);
+    st(c, CF_MAX_CONF, 200);
+    0
+}
+
+// ================================================================ op 1 SetConfig (admin)
+// [admin S, cfg W]  data [1, field u8, ...]
+//   0 paused u8 | 1 creator,ins,platform bps u16 x3 | 2 platform(32) | 3 admin(32) | 4 pyth_age u64 | 5 max_conf_bps u64
+fn set_config(n: u64) -> u64 {
+    if n < 2 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !is_admin(0) { return R_UNAUTH; }
+    let c = cfg_dat();
+    let x = ix_data();
+    let f = ixd8(1);
+    if f == 0 { store_u8(c.wrapping_add(CF_PAUSED), load_u8(x.wrapping_add(2))); return 0; }
+    if f == 1 {
+        let cb = load_u16(x.wrapping_add(2)) as u64;
+        let ib = load_u16(x.wrapping_add(4)) as u64;
+        let pb = load_u16(x.wrapping_add(6)) as u64;
+        if cb + ib + pb != BPS { return R_BAD_PARAMS; } prove! { cb + ib + pb ≡ 10000 };
+        st(c, CF_CREATOR_BPS, cb);
+        st(c, CF_INS_BPS, ib);
+        st(c, CF_PLATFORM_BPS, pb);
+        return 0;
+    }
+    if f == 2 { memcpy(c.wrapping_add(CF_PLATFORM), x.wrapping_add(2), 32); return 0; }
+    if f == 3 { memcpy(c.wrapping_add(CF_ADMIN), x.wrapping_add(2), 32); return 0; }
+    if f == 4 { st(c, CF_PYTH_AGE, load_u64(x.wrapping_add(2))); return 0; }
+    if f == 5 { st(c, CF_MAX_CONF, load_u64(x.wrapping_add(2))); return 0; }
+    R_BAD_PARAMS
+}
+
+// ---- oracle: price in Core units (mark E6) and quote liquidity
+// Returns (price, quote liquidity, error). Accounts: oracle oi, pool vaults va/vb.
+fn pow10(e: u64) -> u64 ensures { result ≡ 10 ^ e } {
+    let mut r: u64 = 1;
+    let mut i: u64 = 0;
+    while i < e { r = r * 10; i += 1; }
+    r
+}
+
+fn pyth_price(m: u64, oi: u64) -> (u64, u64, u64) {
+    if !key_eq(owner(oi), pyth_receiver_id()) { return (0, 0, R_BAD_ORACLE); }
+    if !key_eq(key(oi), m.wrapping_add(MC_ORACLE)) { return (0, 0, R_BAD_ORACLE); }
+    let d = dat(oi);
+    if dlen(oi) < 133 { return (0, 0, R_BAD_ORACLE); }
+    if load_u8(d.wrapping_add(40)) != 1 { return (0, 0, R_BAD_ORACLE); } // Full verification only
+    if !key_eq(d + 41, m.wrapping_add(MC_FEED)) { return (0, 0, R_BAD_ORACLE); }
+    let price = load_u64(d.wrapping_add(73)) as i64;
+    let conf = load_u64(d.wrapping_add(81));
+    let expo = load_u32(d.wrapping_add(89)) as i32;
+    let posted = load_u64(d.wrapping_add(125));
+    if price <= 0 { return (0, 0, R_BAD_ORACLE); }
+    let p = price as u64;
+    let cur = slot();
+    let age = if cur > posted { cur - posted } else { 0 };
+    let max_age = ld(cfg_dat(), CF_PYTH_AGE); if age > max_age { return (0, 0, R_STALE); } prove! { age ≤ max_age };
+    let conf_bps = mdiv(conf, BPS, p); let max_conf = ld(cfg_dat(), CF_MAX_CONF); if conf_bps > max_conf { return (0, 0, R_STALE); } prove! { conf * 10000 < 2 ^ 64 * p → conf * 10000 < (max_conf + 1) * p };
+    // Core price = usd * 1e6 (size unit = 1e-6 of the asset) = price * 10^(expo + 6)
+    let e6 = (expo as i64) + 6;
+    let scale = ld(m, MC_SCALE);
+    let core_px = if e6 >= 0 { p * pow10(e6 as u64) * scale } else { mdiv(p, scale, pow10((0 - e6) as u64)) }; prove! { ((k : ℕ) → e6 ≡ pos k → core_px ≡ p * 10 ^ k * scale) × ((k : ℕ) → 0 < k → e6 +ℤ pos k ≡ pos 0 → core_px * 10 ^ k ≤ p * scale) × ((k : ℕ) → 0 < k → e6 +ℤ pos k ≡ pos 0 → p * scale / 10 ^ k < 2 ^ 64 → core_px ≡ p * scale / 10 ^ k) };
+    (core_px, 0xFFFFFFFFFFFFFFFF, 0)
+}
+
+// pool price: market token per quote (raw units) * 1e6 * scale
+fn pool_price(m: u64, oi: u64, va: u64, vb: u64) -> (u64, u64, u64) ensures { result.2 ≡ 0 → (0 < result.0) × (result.0 ≤ 1000000000000) × (0 < result.1) } {
+    if !key_eq(key(oi), m.wrapping_add(MC_ORACLE)) { return (0, 0, R_BAD_ORACLE); }
+    let ot = load_u8(m.wrapping_add(MC_OTYPE)) as u64;
+    if !key_eq(key(va), m.wrapping_add(MC_VAULT_A)) || !key_eq(key(vb), m.wrapping_add(MC_VAULT_B)) { return (0, 0, R_BAD_ORACLE); }
+    let qres = tok_amount(vb);
+    if qres == 0 { return (0, 0, R_NO_LIQ); }
+    let scale = ld(m, MC_SCALE);
+    if ot == 5 {
+        // Meteora DAMM v2: sqrt_price Q64.64 @456 = sqrt(token_b / token_a)
+        let s: u128 = (load_u64(dat(oi).wrapping_add(456)) as u128) | ((load_u64(dat(oi).wrapping_add(464)) as u128) << 64);
+        if s == 0 { return (0, 0, R_NO_LIQ); }
+        let flipped = (load_u8(m.wrapping_add(MC_FLAGS)) & 2) != 0;
+        let mul: u128 = (1u128 << 64) * (1_000_000u128 * (scale as u128));
+        // a = market token, b = quote: price of a in b = 2^128 / s^2; else s^2 / 2^128
+        let px: u128 = if !flipped {
+            (mul / s) * (1u128 << 64) / s
+        } else {
+            ((s * ((1_000_000u128 * (scale as u128)))) >> 64) * s >> 64
+        };
+        if px == 0 || px > 1_000_000_000_000 { return (0, 0, R_BAD_ORACLE); } prove! { (flipped ≡ false → px * s * s ≤ 1000000 * scale * 2 ^ 128) × (flipped ≡ true → px * 2 ^ 128 ≤ s * s * (1000000 * scale)) };
+        return (px as u64, qres, 0);
+    }
+    let bres = tok_amount(va);
+    if bres == 0 { return (0, 0, R_NO_LIQ); }
+    let px: u128 = (bres as u128) * 1_000_000u128 * (scale as u128) / (qres as u128);
+    if px == 0 || px > 1_000_000_000_000 { return (0, 0, R_BAD_ORACLE); } prove! { (px * qres ≤ bres * 1000000 * scale) × (bres * 1000000 * scale < px * qres + qres) };
+    (px as u64, qres, 0)
+}
+
+// ---- otype 6: Raydium CLMM pool token/USDC, linear USDC market
+// Accounts: oi = PoolState, va = its ObservationState, vb = token mint (mint_0), ck = Clock sysvar.
+// Price = time-weighted MEDIAN of the pool tick over CL_WINDOW seconds. The pool credits a whole interval
+// between observations (15 s or more) to one tick, so an average moves by any amount after a single
+// extreme swap; the median moves only if the tick is held for more than half of the window.
+const CL_WINDOW: u64 = 600;       // s
+const CL_MAX_AGE: u64 = 3600;     // s since the last observation (the pool writes only when the tick changes)
+const CL_MAX_GAP: u64 = 100;      // bps, spot vs mark: beyond it positions can only be reduced
+const CL_MIN_LIQ: u64 = 10_000_000_000; // USDC raw needed to move the spot by 1%
+const CL_POOL_LEN: u64 = 1544;
+const CL_OBS_LEN: u64 = 4483;
+const CL_SPOT: u64 = 0x3_0000_2ff0;
+const CL_SEG: u64 = 0x3_0000_3000; // sorted (tick i64, weight u64) pairs
+
+// 17 x u64 LE: 2^64 * 1.0001^-(2^i)
+fn clmm_pow_tab() -> u64 {
+    sol::address_of(b"\x32\x41\x3d\x37\x72\x72\xf9\xff\x33\x69\x65\x5f\x0f\xe5\xf2\xff\xe6\xe4\x10\x7e\xca\xca\xe5\xff\x5a\x61\x0f\xd6\x43\x98\xcb\xff\x81\xc0\x98\xfa\x41\x3b\x97\xff\x38\x6a\xc9\x66\x64\xa1\x2e\xff\xa8\xa2\x99\x6a\x04\xee\x5d\xfe\xaf\x88\x0a\x90\xc7\x86\xbe\xfc\x17\x13\xc4\x3a\x25\xa7\x87\xf9\x06\x00\xb7\x22\x08\x2b\x39\xf3\x74\x9b\xc2\xa2\x75\x94\x15\xe7\xb9\x22\x20\xfd\xbd\xf3\x97\xd0\xe0\x0f\x87\x2d\x46\x46\xf7\xa9\xb9\xa1\xd2\x56\xa1\x69\xd8\x70\xda\x8f\xd0\x97\x5f\x13\xbe\x31\xe2\x84\x7a\x5b\x8b\x50\xaa\x09\x19\x81\xdb\xde\xf8\x6a\x5d\x00")
+}
+
+// 1.0001^t * mul; |t| < 2^17. Q64 product of 1.0001^-(2^i)
+fn clmm_tick_px(t: i64, mul: u64) -> u64 ensures bound { result ≤ 1000000000000 } ensures up { 0 < result → pos 0 ≤ℤ t → mul ≤ result } ensures down { t <ℤ pos 0 → result ≤ mul } {
+    let a: u64 = t.unsigned_abs();
+    if a >= 131072 { return 0; }
+    let mut v: u128 = 1u128 << 64;
+    let tb = clmm_pow_tab();
+    let mut i: u64 = 0;
+    while i < 17 {
+        if ((a >> i) & 1) != 0 { v = (v * (load_u64(tb.wrapping_add(i.wrapping_mul(8))) as u128)) >> 64; }
+        i = i.wrapping_add(1);
+    }
+    let px: u128 = if t < 0 { (v * (mul as u128)) >> 64 } else { ((mul as u128) << 64) / v };
+    if px > 1_000_000_000_000 { return 0; }
+    px as u64
+}
+
+// insert (tick, weight) keeping the ticks sorted
+fn clmm_seg(n: u64, t: i64, w: u64) requires { n < 100 } {
+    let mut i = n;
+    while i > 0 {
+        let p = CL_SEG.wrapping_add(i.wrapping_sub(1).wrapping_mul(16));
+        let pt = load_u64(p) as i64;
+        if pt <= t { break; }
+        store_u64(p.wrapping_add(16), pt as u64);
+        store_u64(p.wrapping_add(24), load_u64(p.wrapping_add(8)));
+        i = i.wrapping_sub(1);
+    }
+    let at = CL_SEG.wrapping_add(i.wrapping_mul(16));
+    store_u64(at, t as u64);
+    store_u64(at.wrapping_add(8), w);
+}
+
+// Token-2022 PausableConfig (extension 26): the issuer paused transfers, so the pool cannot trade
+fn mint_paused(i: u64) -> bool {
+    if !key_eq(owner(i), token22_id()) { return false; }
+    let d = dat(i);
+    let end = dlen(i);
+    let mut q: u64 = 166;
+    while q.wrapping_add(4) <= end {
+        let ty = load_u16(d.wrapping_add(q)) as u64;
+        let l = load_u16(d.wrapping_add(q).wrapping_add(2)) as u64;
+        if ty == 0 { return false; }
+        if ty == 26 && l >= 33 && q.wrapping_add(4).wrapping_add(l) <= end { return load_u8(d.wrapping_add(q).wrapping_add(36)) != 0; }
+        q = q.wrapping_add(4).wrapping_add(l);
+    }
+    false
+}
+
+fn max64(a: u64, b: u64) -> u64 ensures { result ≡ max a b } { if a > b { a } else { b } }
+
+fn clmm_rec(o: u64, idx: u64) -> u64 requires { idx < 100 } { o.wrapping_add(51).wrapping_add(idx.wrapping_mul(44)) }
+
+fn clmm_price(m: u64, oi: u64, va: u64, vb: u64, ck: u64) -> (u64, u64, u64) ensures { result.2 ≡ 0 → (0 < result.0) × (result.0 ≤ 1000000000000) } {
+    if !key_eq(key(oi), m.wrapping_add(MC_ORACLE)) || !key_eq(key(va), m.wrapping_add(MC_VAULT_A)) || !key_eq(key(vb), m.wrapping_add(MC_VAULT_B)) { return (0, 0, R_BAD_ORACLE); }
+    if !key_eq(owner(oi), ray_clmm_id()) || !key_eq(owner(va), ray_clmm_id()) || !key_eq(key(ck), clock_id()) { return (0, 0, R_BAD_ORACLE); }
+    if dlen(oi) < CL_POOL_LEN || dlen(va) < CL_OBS_LEN || dlen(ck) < 40 { return (0, 0, R_BAD_ORACLE); }
+    let d = dat(oi);
+    let o = dat(va);
+    if !key_eq(o.wrapping_add(19), key(oi)) || load_u8(o.wrapping_add(8)) != 1 { return (0, 0, R_BAD_ORACLE); }
+    // swaps disabled in the pool or token transfers paused: the price is frozen, the mark must age
+    if (load_u8(d.wrapping_add(389)) & 16) != 0 || mint_paused(vb) { return (0, 0, R_STALE); }
+    let now = load_u64(dat(ck).wrapping_add(32));
+    if (now >> 40) != 0 || now <= CL_WINDOW { return (0, 0, R_STALE); }
+    let start = now.wrapping_sub(CL_WINDOW);
+    let mut idx = load_u16(o.wrapping_add(17)) as u64;
+    if idx >= 100 { return (0, 0, R_BAD_ORACLE); }
+    let mut at = clmm_rec(o, idx);
+    let mut ts = load_u32(at) as u64;
+    if ts.wrapping_add(CL_MAX_AGE) < now { return (0, 0, R_STALE); }
+    let mut n: u64 = 0;
+    let mut total: u64 = 0;
+    if now > ts {
+        // since the last record the pool stands at tick_current
+        let w = min64(now.wrapping_sub(ts), CL_WINDOW);
+        clmm_seg(0, (load_u32(d.wrapping_add(269)) as i32) as i64, w);
+        n = 1;
+        total = w; prove! { total + max ts start ≡ now };
+    }
+    let mut k: u64 = 0;
+    while ts > start && k < 99 {
+        idx = if idx == 0 { 99 } else { idx.wrapping_sub(1) };
+        let pa = clmm_rec(o, idx);
+        let pts = load_u32(pa) as u64;
+        if pts == 0 || pts >= ts { return (0, 0, R_STALE); } // not enough history
+        // the pool itself keeps the cumulative with wrapping arithmetic
+        let dc = load_u64(at.wrapping_add(4)).wrapping_sub(load_u64(pa.wrapping_add(4))) as i64;
+        let w = ts.wrapping_sub(max64(pts, start));
+        clmm_seg(n, dc / (ts.wrapping_sub(pts) as i64), w);
+        n = n.wrapping_add(1);
+        total = total.wrapping_add(w);
+        ts = pts;
+        at = pa;
+        k = k.wrapping_add(1);
+    }
+    if ts > start { return (0, 0, R_STALE); } prove! { (600 ≤ total) × (n ≤ 100) };
+    let mut acc: u64 = 0;
+    let mut i: u64 = 0;
+    let mut med: i64 = 0;
+    while i < n {
+        let p = CL_SEG.wrapping_add(i.wrapping_mul(16));
+        med = load_u64(p) as i64;
+        acc = acc.wrapping_add(load_u64(p.wrapping_add(8)));
+        if acc.wrapping_mul(2) >= total { break; }
+        i = i.wrapping_add(1);
+    }
+    // usd * 1e6 per whole token = raw ratio * 10^dec0 (USDC has 6 decimals)
+    let mul = pow10(load_u8(d.wrapping_add(233)) as u64);
+    let px = clmm_tick_px(med, mul);
+    let s: u128 = (load_u64(d.wrapping_add(253)) as u128) | ((load_u64(d.wrapping_add(261)) as u128) << 64);
+    if px == 0 || s == 0 || (s >> 82) != 0 { return (0, 0, R_BAD_ORACLE); }
+    let s32: u128 = s >> 32;
+    let spot: u128 = (((s32 * s32) >> 32) * (mul as u128)) >> 32; prove! { spot * 2 ^ 128 ≤ s * s * mul };
+    if spot == 0 || spot > 1_000_000_000_000 { return (0, 0, R_BAD_ORACLE); } prove! { (0 < spot) × (spot ≤ 1000000000000) };
+    store_u64(CL_SPOT, spot as u64);
+    // USDC (raw) needed to move the spot by 1%: L * sqrtP * (sqrt(1.01) - 1), about L * sqrtP / 200
+    let lh = load_u64(d.wrapping_add(245));
+    let l: u128 = if lh != 0 { 0xFFFFFFFFFFFFFFFFu128 } else { load_u64(d.wrapping_add(237)) as u128 };
+    let liq: u128 = ((l * s32) >> 32) / 200; prove! { liq * 200 * 2 ^ 64 ≤ l * s };
+    if (liq >> 63) != 0 { return (px, 0x7FFFFFFFFFFFFFFF, 0); }
+    (px, liq as u64, 0)
+}
+
+// at creation: pool / observation / mint relations; the collateral must be USDC = mint_1
+fn bind_clmm(m: u64, oi: u64, va: u64, vb: u64, quote: u64) -> u64 {
+    let d = dat(oi);
+    if !key_eq(owner(oi), ray_clmm_id()) || dlen(oi) != CL_POOL_LEN || load_u64(d) != 0x46dec3d7f5e3edf7 { return R_BAD_ORACLE; }
+    if !key_eq(owner(va), ray_clmm_id()) || dlen(va) != CL_OBS_LEN || load_u64(dat(va)) != 0x84a5098135c5ae7a { return R_BAD_ORACLE; }
+    if !key_eq(d.wrapping_add(201), key(va)) || !key_eq(d.wrapping_add(73), key(vb)) { return R_BAD_ORACLE; }
+    if !key_eq(d.wrapping_add(105), usdc_mint()) || !key_eq(key(quote), usdc_mint()) { return R_BAD_QUOTE; }
+    if load_u8(d.wrapping_add(233)) > 9 || load_u8(d.wrapping_add(234)) != 6 || ld(m, MC_SCALE) != 1 { return R_BAD_PARAMS; }
+    memcpy(m.wrapping_add(MC_VAULT_A), key(va), 32);
+    memcpy(m.wrapping_add(MC_VAULT_B), key(vb), 32);
+    memcpy(m.wrapping_add(MC_FEED), key(vb), 32);
+    0
+}
+
+// |spot - mark| in bps, rounded up. Both prices are at most 1e12, so diff * 10_000 fits u64
+fn clmm_gap(spot: u64, mark: u64) -> u64 ensures covers { spot ≤ 1000000000000 → mark ≤ 1000000000000 → 0 < mark → (spot * 10000 < mark * 10000 + result * mark) × (mark * 10000 < spot * 10000 + result * mark) } ensures tight { spot ≤ 1000000000000 → mark ≤ 1000000000000 → 0 < mark → result * mark ≤ max (spot - mark) (mark - spot) * 10000 + mark } {
+    let d = if spot > mark { spot.wrapping_sub(mark) } else { mark.wrapping_sub(spot) };
+    if mark == 0 { return BPS; }
+    (d.wrapping_mul(BPS) / mark).wrapping_add(1)
+}
+
+// the median lags behind the pool, so the trader gets the worse of (mark, spot): extra bps for this side
+fn clmm_extra(m: u64, mark: u64, side: u64) -> u64 {
+    if !is_clmm(m) { return 0; }
+    let spot = ld(m, MC_LAST_PX);
+    if (side == 0) != (spot > mark) { return 0; } prove! { (side ≡ 0 → mark < spot) × (side ≢ 0 → spot ≤ mark) };
+    clmm_gap(spot, mark)
+}
+
+// otype 6: may a position grow now? 0 or an error
+fn clmm_open(m: u64, mk: u64) -> u64 {
+    if !is_clmm(m) { return 0; }
+    if ld(mk, MK_LAST_ORACLE) != slot() { return R_STALE; } // crank in the same slot (same tx)
+    let open_spot = ld(m, MC_LAST_PX); let open_mark = ld(mk, MK_MARK); if clmm_gap(open_spot, open_mark) > CL_MAX_GAP { return R_ORACLE_GAP; } prove! { open_spot ≤ 1000000000000 → open_mark ≤ 1000000000000 → 0 < open_mark → (open_spot * 100 < open_mark * 101) × (open_mark * 99 < open_spot * 100) };
+    let lq = ld(m, MC_LAST_LIQ);
+    if lq < CL_MIN_LIQ || lq < ld(m, MC_THIN_LIQ) { return R_NO_LIQ; }
+    0
+}
+
+fn is_clmm(m: u64) -> bool { load_u8(m.wrapping_add(MC_OTYPE)) == 6 }
+
+fn oracle_price(m: u64, oi: u64, va: u64, vb: u64, ck: u64) -> (u64, u64, u64) {
+    let ot = load_u8(m.wrapping_add(MC_OTYPE));
+    if ot == 1 { pyth_price(m, oi) } else if ot == 6 { clmm_price(m, oi, va, vb, ck) } else { pool_price(m, oi, va, vb) }
+}
+
+// at creation: locate the pool vaults from the DEX layout (checked against mainnet)
+// mint = market token. Writes MC_VAULT_A/B and the flip flag. Returns an error.
+fn bind_pool(m: u64, oi: u64, va: u64, vb: u64, mint: u64) -> u64 {
+    let ot = load_u8(m.wrapping_add(MC_OTYPE)) as u64;
+    let d = dat(oi);
+    let o = owner(oi);
+    let mut ma: u64 = 0; let mut mb: u64 = 0; let mut a: u64 = 0; let mut b: u64 = 0;
+    if ot == 2 {
+        if !key_eq(o, pumpswap_id()) || dlen(oi) < 203 { return R_BAD_ORACLE; }
+        ma = d + 43; mb = d + 75; a = d + 139; b = d + 171;
+    } else if ot == 3 {
+        if !key_eq(o, ray_cpmm_id()) || dlen(oi) < 232 { return R_BAD_ORACLE; }
+        a = d + 72; b = d + 104; ma = d + 168; mb = d + 200;
+    } else if ot == 4 {
+        if !key_eq(o, ray_v4_id()) || dlen(oi) < 464 { return R_BAD_ORACLE; }
+        a = d + 336; b = d + 368; ma = d + 400; mb = d + 432;
+    } else if ot == 5 {
+        if !key_eq(o, damm_v2_id()) || dlen(oi) < 480 { return R_BAD_ORACLE; }
+        ma = d + 168; mb = d + 200; a = d + 232; b = d + 264;
+    } else {
+        return R_BAD_ORACLE;
+    }
+    let mut flipped = false;
+    if key_eq(ma, key(mint)) {
+        flipped = false;
+    } else if key_eq(mb, key(mint)) {
+        flipped = true;
+        let t = ma; ma = mb; mb = t;
+        let t2 = a; a = b; b = t2;
+    } else {
+        return R_BAD_ORACLE;
+    }
+    if !(key_eq(mb, wsol_mint()) || key_eq(mb, usdc_mint())) { return R_BAD_QUOTE; }
+    if !key_eq(key(va), a) || !key_eq(key(vb), b) { return R_BAD_ORACLE; }
+    if !tok_mint_is(va, ma) || !tok_mint_is(vb, mb) { return R_BAD_ORACLE; }
+    memcpy(m.wrapping_add(MC_VAULT_A), a, 32);
+    memcpy(m.wrapping_add(MC_VAULT_B), b, 32);
+    if flipped { store_u8(m.wrapping_add(MC_FLAGS), load_u8(m.wrapping_add(MC_FLAGS)) | 2); }
+    0
+}
+
+// Core risk params from leverage: im = 1e4/lev, mm = im/2, liq = mm/5, maxMove = max allowed
+fn risk_params(max_lev: u64) -> (u64, u64, u64, u64) ensures initial { result.0 ≡ 10000 / max_lev } ensures maintenance { result.1 ≡ result.0 / 2 } ensures penalty { result.2 ≡ result.1 / 5 } ensures step { (result.3 ≤ 1500) × (result.1 + result.3 ≤ result.0) } ensures survives { specs.worst result.2 result.3 ≤ result.1 } ensures alive { 1 ≤ max_lev → max_lev ≤ 50 → 0 < result.3 } {
+    let im = BPS / max_lev;
+    let mm = im / 2;
+    let liq = mm / 5;
+    let mut mv = min64(1500, im - mm);
+    while mv > 0 {
+        let k5 = 5 * mv + (mv * mv * 12 + 9999) / 10000;
+        let l5 = liq + (liq * k5 + 9999) / 10000;
+        if k5 + l5 <= mm && mm + mv <= im { break; }
+        mv -= 1;
+    }
+    (im, mm, liq, mv)
+}
+
+// ================================================================ op 2 CreateMarket
+// [creator S W, cfg W, mcfg W, core, dex W, core_mkt W, house W, mint, auth, sys, oracle, vault_a, vault_b (, clock: otype 6)]
+// data [2, otype u8, scale_exp u8, max_lev u16, start_lev u16, thin_lev u16, spread_bps u16, skew_bps u16,
+//       fund_k_bps u16, trade_fee_bps u16, max_front_bps u16, ins_per_lev u64, thin_liq u64, depth u64,
+//       max_oi u64, min_mm u64, max_stale u64, ins_cooldown u64, feed_id(32)]   = 1+2+16+56+32 = 107... see below
+const CM_LEN: u64 = 125;
+fn create_market(n: u64) -> u64 {
+    if n < 13 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !signer(0) { return E_SIG; }
+    if ix_len() < CM_LEN { return E_IXDATA; }
+    if load_u8(cfg_dat().wrapping_add(CF_PAUSED)) != 0 { return R_PAUSED; }
+    let cc = check_core(3);
+    if cc != 0 { return cc; }
+    let ca = check_auth(8);
+    if ca != 0 { return ca; }
+    if !key_eq(owner(4), core_id()) || dlen(4) != DEX_SIZE { return R_BAD_PARAMS; }
+    if !key_eq(dat(4).wrapping_add(DX_QUOTE_MINT), key(7)) { return R_BAD_PARAMS; }
+    let x = ix_data();
+    let otype = load_u8(x.wrapping_add(1)) as u64;
+    let sexp = load_u8(x.wrapping_add(2)) as u64;
+    let max_lev = load_u16(x.wrapping_add(3)) as u64;
+    let start_lev = load_u16(x.wrapping_add(5)) as u64;
+    let thin_lev = load_u16(x.wrapping_add(7)) as u64;
+    let spread = load_u16(x.wrapping_add(9)) as u64;
+    let skew = load_u16(x.wrapping_add(11)) as u64;
+    let fund_k = load_u16(x.wrapping_add(13)) as u64;
+    let tfee = load_u16(x.wrapping_add(15)) as u64;
+    let mfront = load_u16(x.wrapping_add(17)) as u64;
+    let ins_per_lev = load_u64(x.wrapping_add(19));
+    let thin_liq = load_u64(x.wrapping_add(27));
+    let depth = load_u64(x.wrapping_add(35));
+    let max_oi = load_u64(x.wrapping_add(43));
+    let min_mm = load_u64(x.wrapping_add(51));
+    let max_stale = load_u64(x.wrapping_add(59));
+    let cooldown = load_u64(x.wrapping_add(67));
+    let delay = load_u64(x.wrapping_add(75));
+    // x+83: feed_id (32) for Pyth; x+115: max_fund_8h_bps u16; x+117: reserved
+    let max_fund = load_u16(x.wrapping_add(115)) as u64;
+    if !(max_lev >= 1 && max_lev <= 50 && start_lev >= 1 && start_lev <= max_lev && thin_lev >= 1) { return R_BAD_PARAMS; } prove! { (1 ≤ start_lev) × (start_lev ≤ max_lev) × (max_lev ≤ 50) × (1 ≤ thin_lev) };
+    if !(depth > 0 && sexp <= 12 && max_fund >= 1 && max_fund <= 1000) { return R_BAD_PARAMS; } prove! { (0 < depth) × (sexp ≤ 12) × (1 ≤ max_fund) × (max_fund ≤ 1000) };
+    // mcfg PDA
+    seed2(0, sol::address_of_str("mcfg"), 4);
+    seed2(1, key(5), 32);
+    if !find_pda2(2, prog_key()) || !key_eq(X_ADDR, key(2)) { return R_BAD_PDA; }
+    if dlen(2) != 0 { return R_INITED; }
+    let r0 = create_pda_account(0, 2, 9, MCFG_SIZE, prog_key());
+    if r0 != 0 { return r0; }
+    let m = dat(2);
+    store_u32(m, MAGIC_MCFG);
+    store_u8(m.wrapping_add(MC_OTYPE), otype as u8);
+    memcpy(m.wrapping_add(MC_CORE_MKT), key(5), 32);
+    memcpy(m.wrapping_add(MC_DEX), key(4), 32);
+    memcpy(m.wrapping_add(MC_CREATOR), key(0), 32);
+    memcpy(m.wrapping_add(MC_ORACLE), key(10), 32);
+    st(m, MC_SCALE, pow10(sexp));
+    st(m, MC_START_LEV, start_lev);
+    st(m, MC_MAX_LEV, max_lev);
+    st(m, MC_INS_PER_LEV, ins_per_lev);
+    st(m, MC_THIN_LIQ, thin_liq);
+    st(m, MC_THIN_LEV, thin_lev);
+    st(m, MC_SPREAD, spread);
+    st(m, MC_SKEW, skew);
+    st(m, MC_DEPTH, depth);
+    st(m, MC_FUND_K, fund_k);
+    st(m, MC_MAX_FUND, max_fund);
+    st(m, MC_CREATED, slot());
+    if otype == 1 {
+        store_u8(m.wrapping_add(MC_KIND), 0);
+        memcpy(m.wrapping_add(MC_FEED), x.wrapping_add(83), 32);
+    } else if otype == 6 {
+        if n < 14 { return E_KEYS; }
+        store_u8(m.wrapping_add(MC_KIND), 0);
+        let b = bind_clmm(m, 10, 11, 12, 7);
+        if b != 0 { return b; }
+    } else {
+        store_u8(m.wrapping_add(MC_KIND), 1);
+        let b = bind_pool(m, 10, 11, 12, 7);
+        if b != 0 { return b; }
+        memcpy(m.wrapping_add(MC_FEED), key(7), 32);
+    }
+    let (px, liq, e) = oracle_price(m, 10, 11, 12, 13);
+    if e != 0 { return e; }
+    st(m, MC_LAST_PX, if otype == 6 { load_u64(CL_SPOT) } else { px });
+    st(m, MC_LAST_LIQ, liq);
+    // insurance pool (InsuranceModule): PDA ["ins_pool", mkt, cooldown_le (, delay_le)]
+    seed2(0, sol::address_of_str("ins_pool"), 8);
+    seed2(1, key(5), 32);
+    store_u64(X_TMP + 8, cooldown);
+    store_u64(X_TMP + 16, delay);
+    seed2(2, X_TMP + 8, 8);
+    let ns = if delay > 0 { seed2(3, X_TMP + 16, 8); 4 } else { 3 };
+    if try_find_program_address(X_SEEDS2, ns, cfg_dat().wrapping_add(CF_INS), X_ADDR, X_BUMP) != 0 { return R_BAD_PDA; }
+    memcpy(m.wrapping_add(MC_INS_POOL), X_ADDR, 32);
+    // Core op 2 CreateMarket
+    let (im, mm, liqb, mv) = risk_params(max_lev);
+    let dd = X_DATA;
+    store_u8(dd, 2);
+    store_u64(dd.wrapping_add(1), px);
+    store_u64(dd.wrapping_add(9), im);
+    store_u64(dd.wrapping_add(17), mm);
+    store_u64(dd.wrapping_add(25), liqb);
+    store_u64(dd.wrapping_add(33), tfee);
+    store_u64(dd.wrapping_add(41), mv);
+    store_u64(dd.wrapping_add(49), max_oi);
+    store_u64(dd.wrapping_add(57), 0);
+    store_u64(dd.wrapping_add(65), max_stale);
+    store_u64(dd.wrapping_add(73), min_mm);
+    memcpy(dd.wrapping_add(81), key(8), 32);                 // rewardRecipient = auth
+    store_u64(dd.wrapping_add(113), max_fund << 32);         // fundingCfg: maxFund8hBps
+    store_u16(dd.wrapping_add(121), mfront as u16);          // maxFrontBps
+    memcpy(dd.wrapping_add(123), m.wrapping_add(MC_INS_POOL), 32);       // insuranceAuth = InsuranceModule pool
+    memcpy(dd.wrapping_add(155), key(8), 32);                // bufferAuth = auth
+    xa(0, 4, true, false);
+    xa(1, 5, true, false);
+    xa(2, 7, false, false);
+    xa(3, 8, false, false);
+    let r1 = xcall(core_id(), 4, 187, 0);
+    if r1 != 0 { return r1; }
+    st(m, MC_MID, load_u64(dat(5).wrapping_add(MK_ID)));
+    // house portfolio: PDA ["hp", core_mkt], account owned by Core, portfolio owner auth
+    seed2(0, sol::address_of_str("hp"), 2);
+    seed2(1, key(5), 32);
+    if !find_pda2(2, prog_key()) || !key_eq(X_ADDR, key(6)) { return R_BAD_PDA; }
+    let r2 = create_pda_account(0, 6, 9, PFL_SIZE, core_id());
+    if r2 != 0 { return r2; }
+    memcpy(m.wrapping_add(MC_HOUSE), key(6), 32);
+    store_u8(X_DATA, 5);
+    xa(0, 4, false, false);
+    xa(1, 6, true, false);
+    xa(2, 8, false, true);
+    seeds_auth();
+    let r3 = xcall(core_id(), 3, 1, 1);
+    if r3 != 0 { return r3; }
+    st(cfg_dat(), CF_MARKETS, ld(cfg_dat(), CF_MARKETS) + 1);
+    0
+}
+
+// ================================================================ op 3 InitDex (one Dex per collateral mint)
+// [payer S W, cfg, core, dex W (PDA ["dex", mint]), mint, vaultPda W, tokProg, sys]  data [3, vault_bump]
+fn init_dex(n: u64) -> u64 {
+    if n < 8 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !signer(0) { return E_SIG; }
+    let cc = check_core(2);
+    if cc != 0 { return cc; }
+    seed2(0, sol::address_of_str("dex"), 3);
+    seed2(1, key(4), 32);
+    if !find_pda2(2, prog_key()) || !key_eq(X_ADDR, key(3)) { return R_BAD_PDA; }
+    if dlen(3) == 0 {
+        let r = create_pda_account(0, 3, 7, DEX_SIZE, core_id());
+        if r != 0 { return r; }
+    }
+    // Core op 0 InitDex: [dex W, admin S (= payer), mint, vaultPda W, tokProg, sysProg]
+    let dd = X_DATA;
+    store_u8(dd, 0);
+    store_u8(dd.wrapping_add(1), ixd8(1) as u8);
+    store_u8(dd.wrapping_add(2), load_u8(dat(4).wrapping_add(44)));
+    // allowFreeze: mainnet USDC has a freeze authority (Circle); without the flag Core answers 103.
+    // Allowed for USDC only; memecoins and other mints with a freeze authority are still rejected.
+    store_u8(dd.wrapping_add(3), if key_eq(key(4), usdc_mint()) { 1 } else { 0 });
+    // Core (Lean) requires rentLamports >= 2 039 280 (rent for 165 bytes at the old rate)
+    let rent = rent_minimum(165);
+    store_u64(dd.wrapping_add(4), if rent < 2_039_280 { 2_039_280 } else { rent });
+    xa(0, 3, true, false);
+    xa(1, 0, true, true);
+    xa(2, 4, false, false);
+    xa(3, 5, true, false);
+    xa(4, 6, false, false);
+    xa(5, 7, false, false);
+    xcall(core_id(), 6, 12, 0)
+}
+
+// ---- house: signed position (raw basis; + long, - short) for marketId mid
+fn leg_pos(f: u64, mid: u64) -> (u64, bool) {
+    let mut i: u64 = 0;
+    while i < 8 {
+        let lp = f.wrapping_add(144).wrapping_add(i.wrapping_mul(104));
+        if load_u8(lp.wrapping_add(LG_ACTIVE)) != 0 && load_u64(lp.wrapping_add(LG_MID)) == mid {
+            let side = load_u8(lp.wrapping_add(LG_SIDE)) as u64;
+            let raw = load_u64(lp.wrapping_add(LG_RAW));
+            if side == 1 { return (raw, true); }
+            if side == 2 { return (raw, false); }
+            return (0, true);
+        }
+        i += 1;
+    }
+    (0, true)
+}
+
+// ================================================================ op 4 Crank (keeper, any signer)
+// [cranker S, cfg, mcfg W, core, core_mkt W, auth, house, oracle, vault_a, vault_b (, clock: otype 6)]  data [4]
+fn crank(n: u64) -> u64 {
+    if n < 10 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !signer(0) { return E_SIG; }
+    let lm = load_mcfg(2);
+    if lm != 0 { return lm; }
+    let m = dat(2);
+    if (load_u8(m.wrapping_add(MC_FLAGS)) & 1) != 0 { return R_CLOSING; }
+    if check_core(3) != 0 { return R_BAD_PARAMS; }
+    if !key_eq(key(4), m.wrapping_add(MC_CORE_MKT)) || !key_eq(key(6), m.wrapping_add(MC_HOUSE)) { return R_BAD_PARAMS; }
+    let ca = check_auth(5);
+    if ca != 0 { return ca; }
+    let clmm = is_clmm(m);
+    if clmm && n < 11 { return E_KEYS; }
+    let (target, liq, e) = oracle_price(m, 7, 8, 9, 10);
+    if e != 0 { return e; }
+    // the spot is refreshed even if the mark was already updated in this slot
+    if clmm { st(m, MC_LAST_PX, load_u64(CL_SPOT)); st(m, MC_LAST_LIQ, liq); }
+    let mk = dat(4);
+    let old = ld(mk, MK_MARK);
+    let last = ld(mk, MK_LAST_ORACLE);
+    let cur = slot();
+    // the price was already updated in this slot (keeper or another tx): no crank needed, a trade in the same tx uses the fresh price.
+    // Otherwise Core returns 126 and the user's tx fails on a race with the keeper.
+    if cur <= last { return 0; }
+    let empty = ld(mk, MK_OI_L) == 0 && ld(mk, MK_OI_S) == 0 && ld(mk, MK_RAW_L) == 0 && ld(mk, MK_RAW_S) == 0;
+    let mut newp = target;
+    let mut fsign: u64 = 0;
+    let mut fe6: u64 = 0;
+    if !empty && cur > last {
+        let raw_mm = ld(mk, MK_MAX_MOVE);
+        let eff = if cur == last + 1 && raw_mm > 1 { raw_mm >> 1 } else { raw_mm };
+        let max_allowed = mdiv(old, eff, BPS); prove! { (eff ≤ raw_mm) × (max_allowed * 10000 ≤ old * eff) };
+        if target > old + max_allowed { newp = old + max_allowed; }
+        if old > max_allowed && target < old - max_allowed { newp = old - max_allowed; }
+        let diff = if newp >= old { newp - old } else { old - newp }; prove! { (diff ≤ max_allowed) × (diff ≡ max (newp - old) (old - newp)) × (newp ≤ max old target) × (min old target ≤ newp) };
+        // funding from the house skew: house short (traders long) => longs pay (fundSign 0)
+        let (hraw, hlong) = leg_pos(dat(6), ld(m, MC_MID));
+        let fcfg = ld(mk, MK_FUND_CFG);
+        if hraw > 0 && fcfg != 0 {
+            let max_fund = (fcfg >> 32) & 0xFFFF;
+            let rate = min64(mdiv(ld(m, MC_FUND_K), hraw, ld(m, MC_DEPTH)), max_fund); prove! { rate ≤ max_fund };
+            let dt = min64(cur - last, SLOTS_8H * 10);
+            let want = mdiv(old, rate * dt, BPS * SLOTS_8H);
+            let rem = max_allowed - diff;
+            let cap = mdiv(old, max_fund * 100 * dt, 1_000_000 * SLOTS_8H);
+            fe6 = min64(want, min64(rem, cap)); prove! { (diff + fe6 ≤ max_allowed) × (fe6 * 720000000 ≤ old * (rate * dt)) × (fe6 * 720000000 ≤ old * (max_fund * dt)) × (dt ≤ 720000) };
+            fsign = if hlong { 0 } else { 0 };
+            // house long (traders short) => shorts pay => longs receive (fundSign 1)
+            if hlong { fsign = 1; } prove! { (hlong ≡ true → fsign ≡ 1) × (hlong ≡ false → fsign ≡ 0) };
+        }
+    }
+    store_u8(X_DATA, 4);
+    store_u64(X_DATA + 1, newp);
+    store_u8(X_DATA + 9, fsign as u8);
+    store_u64(X_DATA + 10, fe6);
+    xa(0, 4, true, false);
+    xa(1, 5, false, true);
+    seeds_auth();
+    let r = xcall(core_id(), 2, 18, 1);
+    if r != 0 { return r; }
+    if !clmm { st(m, MC_LAST_PX, target); }
+    st(m, MC_LAST_LIQ, liq);
+    0
+}
+
+// market leverage limit: grows with the insurance fund capital, lower on a thin pool
+fn lev_limit(m: u64, mk: u64) -> u64 {
+    let maxl = ld(m, MC_MAX_LEV);
+    let per = ld(m, MC_INS_PER_LEV);
+    let mut lim = if per == 0 { maxl } else { ld(m, MC_START_LEV) + ld(mk, MK_INS) / per };
+    if lim > maxl { lim = maxl; } prove! { lim ≤ maxl };
+    if ld(m, MC_LAST_LIQ) < ld(m, MC_THIN_LIQ) { let thin_lev = ld(m, MC_THIN_LEV); if lim > thin_lev { let new_lim = ld(m, MC_THIN_LEV); lim = new_lim; prove! { new_lim ≡ thin_lev → (lim ≡ thin_lev) × (lim ≤ maxl) }; } }
+    lim
+}
+
+// ================================================================ op 5 Trade
+// [user S, cfg, mcfg, core, dex W, core_mkt W, trader W, house W, auth, (markets for freshness...)]
+// data [5, side u8 (0 buy = Core long, 1 sell), qty u64, limit_px u64 (0 = no limit)]
+fn trade(n: u64) -> u64 {
+    if n < 9 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !signer(0) { return E_SIG; }
+    let lm = load_mcfg(2);
+    if lm != 0 { return lm; }
+    if ix_len() < 18 { return E_IXDATA; }
+    let m = dat(2);
+    if check_core(3) != 0 { return R_BAD_PARAMS; }
+    if !key_eq(key(4), m.wrapping_add(MC_DEX)) || !key_eq(key(5), m.wrapping_add(MC_CORE_MKT)) || !key_eq(key(7), m.wrapping_add(MC_HOUSE)) { return R_BAD_PARAMS; }
+    let ca = check_auth(8);
+    if ca != 0 { return ca; }
+    seed2(0, sol::address_of_str("tp"), 2);
+    seed2(1, key(4), 32);
+    seed2(2, key(0), 32);
+    if !find_pda2(3, prog_key()) || !key_eq(X_ADDR, key(6)) { return R_BAD_PDA; }
+    let side = ixd8(1);
+    let qty = load_u64(ix_data().wrapping_add(2));
+    let limit = load_u64(ix_data().wrapping_add(10));
+    if side > 1 || qty == 0 { return R_BAD_PARAMS; }
+    // tier discount: data[18..20] disc_bps; accounts [9 tcfg, 10 attestor S, 11 trader's token
+    // account W, 12 mint, 13 vault W, 14 tokProg], leg markets from 15. Refund = trade fee * disc
+    // from the market's accrued fees to the trader's wallet (Core op 21) in the same tx.
+    let disc = if ix_len() >= 20 { load_u16(ix_data().wrapping_add(18)) as u64 } else { 0 };
+    let base: u64 = if disc > 0 { 15 } else { 9 };
+    if disc > 0 {
+        if n < 15 { return E_KEYS; }
+        if !is_attestor(10, 9) { return R_UNAUTH; }
+        let max_disc = ld(dat(9), T_MAX_DISC); if disc > max_disc { return R_BAD_PARAMS; } prove! { disc ≤ max_disc };
+        if !is_token_prog_owned(11) || !tok_owner_is(11, key(0)) { return R_BAD_DEST; }
+    }
+    let mk = dat(5);
+    let rew0 = ld(mk, MK_REWARD);
+    let mid = ld(m, MC_MID);
+    let buy = side == 0;
+    let (traw0, tlong0) = leg_pos(dat(6), mid);
+    let (hraw0, hlong0) = leg_pos(dat(7), mid);
+    // vAMM: house after the trade
+    let hs0: i128 = if hlong0 { hraw0 as i128 } else { 0 - (hraw0 as i128) };
+    let hs1: i128 = if buy { hs0 - (qty as i128) } else { hs0 + (qty as i128) };
+    let habs1: u64 = if hs1 < 0 { (0 - hs1) as u64 } else { hs1 as u64 }; prove! { hraw0 + qty < 2 ^ 64 → (hlong0 ≡ buy → habs1 ≡ max (hraw0 - qty) (qty - hraw0)) × (hlong0 ≢ buy → habs1 ≡ hraw0 + qty) };
+    let mark = ld(mk, MK_MARK);
+    let mut bps = ld(m, MC_SPREAD);
+    if habs1 > hraw0 {
+        bps = bps + mdiv(ld(m, MC_SKEW), habs1, ld(m, MC_DEPTH));
+    }
+    bps = bps + clmm_extra(m, mark, side);
+    let max_bps = ld(mk, MK_IM) - ld(mk, MK_MM);
+    if bps >= max_bps { bps = if max_bps > 0 { max_bps - 1 } else { 0 }; } prove! { (bps ≤ max_bps) × (0 < max_bps → bps < max_bps) };
+    let delta = mdiv(mark, bps, BPS); prove! { delta * 10000 ≤ mark * bps };
+    let px = if buy { mark + delta } else { mark - delta }; prove! { (buy ≡ true → px ≡ mark + delta) × (buy ≡ false → px + delta ≡ mark) × (px * 10000 ≤ mark * 10000 + mark * max_bps) × (mark * 10000 ≤ px * 10000 + mark * max_bps) };
+    if limit != 0 {
+        if buy && px > limit { return R_SLIPPAGE; }
+        if !buy && px < limit { return R_SLIPPAGE; }
+    }
+    prove! { limit ≢ 0 → (buy ≡ true → px ≤ limit) × (buy ≡ false → limit ≤ px) };
+    let paused = load_u8(cfg_dat().wrapping_add(CF_PAUSED)) != 0 || load_u8(m.wrapping_add(MC_PAUSED)) != 0 || (load_u8(m.wrapping_add(MC_FLAGS)) & 1) != 0;
+    store_u8(X_DATA, 11);
+    store_u8(X_DATA + 1, 4);
+    store_u64(X_DATA + 2, qty);
+    store_u64(X_DATA + 10, px);
+    xa(0, 4, true, false);
+    xa(1, 5, true, false);
+    if buy { xa(2, 6, true, false); } else { xa(2, 7, true, false); }
+    xa(3, 8, false, true);
+    if buy { xa(4, 7, true, false); } else { xa(4, 6, true, false); }
+    xa(5, 8, false, true);
+    let mut k: u64 = base;
+    let mut s: u64 = 6;
+    while k < n && s < 15 {
+        xa(s, k, false, false);
+        k += 1;
+        s += 1;
+    }
+    seeds_auth();
+    let r = xcall(core_id(), s, 18, 1);
+    if r != 0 { return r; }
+    // after the trade: did the trader's position grow? then a pause forbids it and leverage is capped
+    let (traw1, tlong1) = leg_pos(dat(6), mid);
+    let grew = traw1 > 0 && (traw1 > traw0 || (traw0 > 0 && tlong1 != tlong0));
+    if grew {
+        if paused { return R_PAUSED; }
+        let oe = clmm_open(m, mk);
+        if oe != 0 { return oe; }
+        let f = dat(6);
+        let coll = ld(f, PF_CAP) + ld(f, PF_LOCKED);
+        let trade_mark = ld(mk, MK_MARK); let notional = mdiv(traw1, trade_mark, 1_000_000);
+        let lim = lev_limit(m, mk);
+        if (notional as u128) > (lim as u128) * (coll as u128) { return R_LEVERAGE; } prove! { (notional ≤ lim * coll) × (traw1 * trade_mark < 2 ^ 64 * 1000000 → traw1 * trade_mark < (lim * coll + 1) * 1000000) };
+    }
+    if disc > 0 {
+        // Core charges the fee on both sides of the trade (trader and house, same size and price):
+        // the trader's share = half of the increase in accrued fees
+        let fee = ld(mk, MK_REWARD) - rew0;
+        let rb = mdiv(fee, disc, 2 * BPS); prove! { (rb * 20000 ≤ fee * disc) × (disc ≤ 10000 → 2 * rb ≤ fee) };
+        if rb > 0 {
+            let r2 = core_claim(4, 5, 8, 12, 13, 11, 14, rb);
+            if r2 != 0 { return r2; }
+        }
+    }
+    0
+}
+
+// ================================================================ op 6 InitTrader
+// [user S W, cfg, core, dex, trader W (PDA ["tp", dex, user]), auth, sys]  data [6]
+fn init_trader(n: u64) -> u64 {
+    if n < 7 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !signer(0) { return E_SIG; }
+    if check_core(2) != 0 { return R_BAD_PARAMS; }
+    let ca = check_auth(5);
+    if ca != 0 { return ca; }
+    seed2(0, sol::address_of_str("tp"), 2);
+    seed2(1, key(3), 32);
+    seed2(2, key(0), 32);
+    if !find_pda2(3, prog_key()) || !key_eq(X_ADDR, key(4)) { return R_BAD_PDA; }
+    let r = create_pda_account(0, 4, 6, PFL_SIZE, core_id());
+    if r != 0 { return r; }
+    store_u8(X_DATA, 5);
+    xa(0, 3, false, false);
+    xa(1, 4, true, false);
+    xa(2, 5, false, true);
+    seeds_auth();
+    xcall(core_id(), 3, 1, 1)
+}
+
+// ================================================================ op 7 Withdraw (trader collateral)
+// [user S, cfg, core, dex W, trader W, auth, dest W, mint, vault W, tokProg, (leg markets...)]  data [7, amount]
+fn withdraw(n: u64) -> u64 {
+    if n < 10 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !signer(0) { return E_SIG; }
+    if ix_len() < 9 { return E_IXDATA; }
+    if check_core(2) != 0 { return R_BAD_PARAMS; }
+    let ca = check_auth(5);
+    if ca != 0 { return ca; }
+    seed2(0, sol::address_of_str("tp"), 2);
+    seed2(1, key(3), 32);
+    seed2(2, key(0), 32);
+    if !find_pda2(3, prog_key()) || !key_eq(X_ADDR, key(4)) { return R_BAD_PDA; }
+    if !is_token_prog_owned(6) || !tok_owner_is(6, key(0)) { return R_BAD_DEST; }
+    core_withdraw(3, 4, 5, 6, 7, 8, 9, 10, n, ixd64(1))
+}
+
+// Core op 7: [dex W, pfl W, owner S (auth), destTok W, mint, vault W, tokProg, (markets from from_i...)]
+fn core_withdraw(dex: u64, pfl: u64, auth: u64, dest: u64, mint: u64, vault: u64, tokp: u64, from_i: u64, n: u64, amount: u64) -> u64 {
+    store_u8(X_DATA, 7);
+    store_u64(X_DATA + 1, amount);
+    xa(0, dex, true, false);
+    xa(1, pfl, true, false);
+    xa(2, auth, false, true);
+    xa(3, dest, true, false);
+    xa(4, mint, false, false);
+    xa(5, vault, true, false);
+    xa(6, tokp, false, false);
+    let mut k = from_i;
+    let mut s: u64 = 7;
+    while k < n && s < 18 {
+        xa(s, k, false, false);
+        k += 1;
+        s += 1;
+    }
+    seeds_auth();
+    xcall(core_id(), s, 9, 1)
+}
+
+// Core op 8 DepositInsurance from auth out of its token account
+fn core_deposit_ins(dex: u64, mkt: u64, auth: u64, src: u64, mint: u64, vault: u64, tokp: u64, amount: u64) -> u64 {
+    store_u8(X_DATA, 8);
+    store_u64(X_DATA + 1, amount);
+    xa(0, dex, true, false);
+    xa(1, mkt, true, false);
+    xa(2, auth, false, true);
+    xa(3, src, true, false);
+    xa(4, mint, false, false);
+    xa(5, vault, true, false);
+    xa(6, tokp, false, false);
+    seeds_auth();
+    xcall(core_id(), 7, 9, 1)
+}
+
+// ================================================================ op 8 Liquidate (keeper)
+// [keeper S, cfg, mcfg, core, dex W, core_mkt W, victim W, auth_tok W, mint, vault W, tokProg, house W, auth, (markets...)]
+// data [8, mode u8 (1 = house takes over the position, 0 = bankruptcy/ADL), qty u64 (0 = whole leg)]
+fn liquidate(n: u64) -> u64 {
+    if n < 13 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !signer(0) { return E_SIG; }
+    let lm = load_mcfg(2);
+    if lm != 0 { return lm; }
+    let m = dat(2);
+    if check_core(3) != 0 { return R_BAD_PARAMS; }
+    if !key_eq(key(4), m.wrapping_add(MC_DEX)) || !key_eq(key(5), m.wrapping_add(MC_CORE_MKT)) || !key_eq(key(11), m.wrapping_add(MC_HOUSE)) { return R_BAD_PARAMS; }
+    let ca = check_auth(12);
+    if ca != 0 { return ca; }
+    if !is_token_prog_owned(7) || !tok_owner_is(7, key(12)) { return R_BAD_DEST; }
+    let mode = ixd8(1);
+    let qty = if ix_len() >= 10 { load_u64(ix_data().wrapping_add(2)) } else { 0 };
+    let before = tok_amount(7);
+    let mid = ld(m, MC_MID);
+    let (vraw, vlong) = leg_pos(dat(6), mid);
+    let (hraw, hlong) = leg_pos(dat(11), mid);
+    if mode == 1 && hraw > 0 && vraw > 0 && hlong != vlong {
+        return liquidate_vs_house(n, m, vraw, vlong);
+    }
+    store_u8(X_DATA, 12);
+    store_u8(X_DATA + 1, mode as u8);
+    store_u64(X_DATA + 2, qty);
+    xa(0, 4, true, false);
+    xa(1, 5, true, false);
+    xa(2, 6, true, false);
+    xa(3, 7, true, false);
+    xa(4, 8, false, false);
+    xa(5, 9, true, false);
+    xa(6, 10, false, false);
+    let mut s: u64 = 7;
+    if mode == 1 {
+        xa(7, 11, true, false);
+        xa(8, 12, false, true);
+        s = 9;
+    }
+    let mut k: u64 = 13;
+    while k < n && s < 18 {
+        xa(s, k, false, false);
+        k += 1;
+        s += 1;
+    }
+    seeds_auth();
+    let r = xcall(core_id(), s, 10, if mode == 1 { 1 } else { 0 });
+    if r != 0 { return r; }
+    // liquidation fee (arrived on auth_tok) goes to the market's insurance fund
+    let fee = tok_amount(7) - before;
+    if fee > 0 {
+        return core_deposit_ins(4, 5, 12, 7, 8, 9, 10, fee);
+    }
+    0
+}
+
+// Liquidation when the house is the victim's counterparty (the normal case: house = counterparty of all trades).
+// Core op 12 mode 1 requires the liquidator to take a position on the same side, so rc itself
+// checks Core's liquidation condition (eq = free + legLocked + posPnl < legMm after refresh, fresh oracle)
+// and closes the leg with an opposite trade against the house at the mark (Core op 11 mode 4, no spread), then takes
+// the liquidation fee liqFeeBps from the victim's portfolio (Core op 7 to auth_tok) and puts it into the fund (op 8).
+// Accounts as in op 8 Liquidate.
+const LG_POS_PNL: u64 = 64;
+const LG_CMM: u64 = 72;
+const LG_LOCKED: u64 = 96;
+const MK_LIQ_FEE: u64 = 144;
+const MK_MAX_STALE: u64 = 112;
+fn liquidate_vs_house(n: u64, m: u64, vraw: u64, vlong: bool) -> u64 {
+    let mk = dat(5);
+    let mid = ld(m, MC_MID);
+    let cur = slot();
+    if load_u8(mk.wrapping_add(MK_STATUS)) != 0 { return R_CLOSING; }
+    let last = ld(mk, MK_LAST_ORACLE);
+    if cur > last && cur - last > ld(mk, MK_MAX_STALE) { return R_STALE; }
+    // 1) Core op 10 RefreshLeg of the victim (PnL up to the current K)
+    store_u8(X_DATA, 10);
+    xa(0, 4, true, false);
+    xa(1, 5, true, false);
+    xa(2, 6, true, false);
+    let r0 = xcall(core_id(), 3, 1, 0);
+    if r0 != 0 { return r0; }
+    let f = dat(6);
+    let mut li: u64 = 8;
+    let mut i: u64 = 0;
+    while i < 8 {
+        let lp = f.wrapping_add(144).wrapping_add(i.wrapping_mul(104));
+        if load_u8(lp.wrapping_add(LG_ACTIVE)) != 0 && load_u64(lp.wrapping_add(LG_MID)) == mid { li = i; }
+        i += 1;
+    }
+    if li == 8 { return R_BAD_PARAMS; }
+    let lp = f + 144 + li * 104; prove! { (li < 8) × (lp + 104 ≤ f + 976) };
+    let free = ld(f, PF_CAP);
+    let lock = ld(lp, LG_LOCKED);
+    let eq = free + lock + ld(lp, LG_POS_PNL);
+    let need = ld(lp, LG_CMM); if !(eq < need) { return 116; } prove! { eq < need }; // Core healthy
+    // 2) close at the mark: effective leg size
+    let raw_b = ld(lp, LG_RAW);
+    let oi = if vlong { ld(mk, MK_OI_L) } else { ld(mk, MK_OI_S) };
+    let raws = if vlong { ld(mk, MK_RAW_L) } else { ld(mk, MK_RAW_S) };
+    let q = if raws == 0 || oi >= raws { raw_b } else { mdiv(raw_b, oi, raws) }; prove! { (q ≤ raw_b) × (oi < raws → q * raws ≤ raw_b * oi) };
+    if q == 0 { return R_BAD_PARAMS; }
+    store_u8(X_DATA, 11);
+    store_u8(X_DATA + 1, 4);
+    store_u64(X_DATA + 2, q);
+    store_u64(X_DATA + 10, 0);
+    xa(0, 4, true, false);
+    xa(1, 5, true, false);
+    // buyer = house if the victim is long (the house buys the long)
+    if vlong { xa(2, 11, true, false); } else { xa(2, 6, true, false); }
+    xa(3, 12, false, true);
+    if vlong { xa(4, 6, true, false); } else { xa(4, 11, true, false); }
+    xa(5, 12, false, true);
+    let mut k: u64 = 13;
+    while k < n && k < 24 { xa(k - 7, k, false, false); k += 1; }
+    seeds_auth();
+    let r1 = xcall(core_id(), k - 7, 18, 1);
+    if r1 != 0 { return r1; }
+    if vraw > 0 && leg_pos(dat(6), mid).0 != 0 { return R_BAD_PARAMS; }
+    // 3) liquidation fee from the victim's remainder
+    let liq_mark = ld(mk, MK_MARK); let notional = mdiv(q, liq_mark, 1_000_000);
+    let liq_bps = ld(mk, MK_LIQ_FEE); let full_fee = mdiv(notional, liq_bps, BPS); let cap = ld(dat(6), PF_CAP); let fee = min64(full_fee, cap); prove! { (fee ≤ cap) × (notional * 1000000 ≤ q * liq_mark) × (fee * 10000 ≤ notional * liq_bps) };
+    if fee > 0 {
+        let r2 = core_withdraw(4, 6, 12, 7, 8, 9, 10, 13, n, fee);
+        if r2 != 0 { return r2; }
+        return core_deposit_ins(4, 5, 12, 7, 8, 9, 10, fee);
+    }
+    0
+}
+
+// Core op 21 ClaimReward: [dex W, mkt W, rewAuth S, mint, vault W, destTok W, tokProg]
+fn core_claim(dex: u64, mkt: u64, auth: u64, mint: u64, vault: u64, dest: u64, tokp: u64, amount: u64) -> u64 {
+    store_u8(X_DATA, 21);
+    store_u64(X_DATA + 1, amount);
+    xa(0, dex, true, false);
+    xa(1, mkt, true, false);
+    xa(2, auth, false, true);
+    xa(3, mint, false, false);
+    xa(4, vault, true, false);
+    xa(5, dest, true, false);
+    xa(6, tokp, false, false);
+    seeds_auth();
+    xcall(core_id(), 7, 9, 1)
+}
+
+// ================================================================ op 9 ClaimFees (any signer)
+// [cranker S, cfg, mcfg, core, dex W, core_mkt W, auth, mint, vault W, creator_tok W, platform_tok W, auth_tok W, tokProg]
+fn claim_fees(n: u64) -> u64 {
+    if n < 13 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !signer(0) { return E_SIG; }
+    let lm = load_mcfg(2);
+    if lm != 0 { return lm; }
+    let m = dat(2);
+    if check_core(3) != 0 { return R_BAD_PARAMS; }
+    if !key_eq(key(4), m.wrapping_add(MC_DEX)) || !key_eq(key(5), m.wrapping_add(MC_CORE_MKT)) { return R_BAD_PARAMS; }
+    let ca = check_auth(6);
+    if ca != 0 { return ca; }
+    // creator share: to MC_FEE_TO if set, else to the creator
+    let fee_to = if zero32(m.wrapping_add(MC_FEE_TO)) { m.wrapping_add(MC_CREATOR) } else { m.wrapping_add(MC_FEE_TO) };
+    if !is_token_prog_owned(9) || !tok_owner_is(9, fee_to) { return R_BAD_DEST; }
+    if !is_token_prog_owned(10) || !tok_owner_is(10, cfg_dat().wrapping_add(CF_PLATFORM)) { return R_BAD_DEST; }
+    if !is_token_prog_owned(11) || !tok_owner_is(11, key(6)) { return R_BAD_DEST; }
+    let avail = ld(dat(5), MK_REWARD);
+    if avail == 0 { return 0; }
+    let c = cfg_dat();
+    // boosted share (Pro flag): boost from tcfg (account 13 required), out of the platform share
+    let mut bonus: u64 = 0;
+    if (load_u8(m.wrapping_add(MC_FLAGS)) & MF_BOOST) != 0 {
+        if n < 14 { return E_KEYS; }
+        let lt = load_tier(13);
+        if lt != 0 { return lt; }
+        bonus = min64(ld(dat(13), T_BOOST), ld(c, CF_PLATFORM_BPS));
+    }
+    let creator_bps = ld(c, CF_CREATOR_BPS); let cs = mdiv(avail, creator_bps + bonus, BPS);
+    let platform_bps = ld(c, CF_PLATFORM_BPS); let ps = mdiv(avail, platform_bps - bonus, BPS);
+    let is = avail - cs - ps; prove! { (cs + ps + is ≡ avail) × (bonus ≤ platform_bps) × (cs * 10000 ≤ avail * (creator_bps + bonus)) × (ps * 10000 ≤ avail * (platform_bps - bonus)) }; prove! { ((cs + ps) * 10000 ≤ avail * (creator_bps + platform_bps)) × (creator_bps + platform_bps ≤ 10000 → avail * (10000 - (creator_bps + platform_bps)) ≤ is * 10000) }; prove! { (creator_bps + platform_bps ≤ 10000 → is * 10000 < avail * (10000 - (creator_bps + platform_bps)) + 20000) };
+    if cs > 0 {
+        let r = core_claim(4, 5, 6, 7, 8, 9, 12, cs);
+        if r != 0 { return r; }
+    }
+    if ps > 0 {
+        let r = core_claim(4, 5, 6, 7, 8, 10, 12, ps);
+        if r != 0 { return r; }
+    }
+    if is > 0 {
+        let r = core_claim(4, 5, 6, 7, 8, 11, 12, is);
+        if r != 0 { return r; }
+        let r2 = core_deposit_ins(4, 5, 6, 11, 7, 8, 12, is);
+        if r2 != 0 { return r2; }
+    }
+    0
+}
+
+// ================================================================ op 10 SetMarket (admin; some fields also the creator)
+// [signer S, cfg, mcfg W]  data [10, field u8, value u64]
+//   0 paused | 1 closing (admin or creator) | 2 start_lev | 3 max_lev (<= original im) | 4 ins_per_lev
+//   5 thin_liq | 6 thin_lev | 7 spread | 8 skew | 9 depth | 10 fund_k
+fn set_market(n: u64) -> u64 {
+    if n < 3 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    let lm = load_mcfg(2);
+    if lm != 0 { return lm; }
+    let m = dat(2);
+    let f = ixd8(1);
+    let v = load_u64(ix_data().wrapping_add(2));
+    let admin = is_admin(0);
+    let creator = signer(0) && key_eq(key(0), m.wrapping_add(MC_CREATOR));
+    // 11 boosted share flag (admin or attestor, tcfg = account 3)
+    // 12 creator share recipient, data [10, 12, pubkey(32)]: admin; the attestor only for markets
+    //    created by the platform (creator == cfg.platform)
+    if f == 11 || f == 12 {
+        let att = n >= 4 && is_attestor(0, 3);
+        if f == 11 {
+            if !(admin || att) { return R_UNAUTH; }
+            let fl = load_u8(m.wrapping_add(MC_FLAGS));
+            store_u8(m.wrapping_add(MC_FLAGS), if v != 0 { fl | MF_BOOST } else { fl & (0xFF - MF_BOOST) });
+            return 0;
+        }
+        if ix_len() < 34 { return E_IXDATA; }
+        let by_platform = key_eq(m.wrapping_add(MC_CREATOR), cfg_dat().wrapping_add(CF_PLATFORM));
+        if !(admin || (att && by_platform)) { return R_UNAUTH; }
+        memcpy(m.wrapping_add(MC_FEE_TO), ix_data().wrapping_add(2), 32);
+        return 0;
+    }
+    if f == 1 {
+        if !(admin || creator) { return R_UNAUTH; }
+        let fl = load_u8(m.wrapping_add(MC_FLAGS));
+        store_u8(m.wrapping_add(MC_FLAGS), if v != 0 { fl | 1 } else { fl & 0xFE });
+        return 0;
+    }
+    if !admin { return R_UNAUTH; }
+    if f == 0 { store_u8(m.wrapping_add(MC_PAUSED), if v != 0 { 1 } else { 0 }); return 0; }
+    if f == 2 { st(m, MC_START_LEV, v); return 0; }
+    if f == 3 { st(m, MC_MAX_LEV, v); return 0; }
+    if f == 4 { st(m, MC_INS_PER_LEV, v); return 0; }
+    if f == 5 { st(m, MC_THIN_LIQ, v); return 0; }
+    if f == 6 { st(m, MC_THIN_LEV, v); return 0; }
+    if f == 7 { st(m, MC_SPREAD, v); return 0; }
+    if f == 8 { st(m, MC_SKEW, v); return 0; }
+    if f == 9 { if v == 0 { return R_BAD_PARAMS; } st(m, MC_DEPTH, v); return 0; }
+    if f == 10 { st(m, MC_FUND_K, v); return 0; }
+    R_BAD_PARAMS
+}
+
+// ================================================================ op 11 HouseWithdraw (creator or admin)
+// [signer S, cfg, mcfg, core, dex W, house W, auth, dest W, mint, vault W, tokProg, core_mkt]  data [11, amount]
+fn house_withdraw(n: u64) -> u64 {
+    if n < 12 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    let lm = load_mcfg(2);
+    if lm != 0 { return lm; }
+    let m = dat(2);
+    let creator = signer(0) && key_eq(key(0), m.wrapping_add(MC_CREATOR));
+    if !(creator || is_admin(0)) { return R_UNAUTH; }
+    if check_core(3) != 0 { return R_BAD_PARAMS; }
+    if !key_eq(key(4), m.wrapping_add(MC_DEX)) || !key_eq(key(5), m.wrapping_add(MC_HOUSE)) || !key_eq(key(11), m.wrapping_add(MC_CORE_MKT)) { return R_BAD_PARAMS; }
+    let ca = check_auth(6);
+    if ca != 0 { return ca; }
+    // house money belongs to the market creator: only to the creator's token account
+    if !is_token_prog_owned(7) || !tok_owner_is(7, m.wrapping_add(MC_CREATOR)) { return R_BAD_DEST; }
+    core_withdraw(4, 5, 6, 7, 8, 9, 10, 11, n, ixd64(1))
+}
+
+// ================================================================ op 12 CloseMarket (after Resolved in Core)
+// [signer S, cfg W, mcfg W, core, dex W, core_mkt W, house W, auth, creator W, creator_tok W, mint, vault W, tokProg]
+//   1) Core op 17 ClaimResolved for the house (if it has a leg), 2) house capital back to the creator,
+//   3) Core op 19 close the house, rent to the creator, 4) Core op 19 close the Market if it is empty,
+//   5) close mcfg, rent to the creator.
+fn close_market(n: u64) -> u64 {
+    if n < 13 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    let lm = load_mcfg(2);
+    if lm != 0 { return lm; }
+    let m = dat(2);
+    let creator = signer(0) && key_eq(key(0), m.wrapping_add(MC_CREATOR));
+    if !(creator || is_admin(0)) { return R_UNAUTH; }
+    if check_core(3) != 0 { return R_BAD_PARAMS; }
+    if !key_eq(key(4), m.wrapping_add(MC_DEX)) || !key_eq(key(5), m.wrapping_add(MC_CORE_MKT)) || !key_eq(key(6), m.wrapping_add(MC_HOUSE)) { return R_BAD_PARAMS; }
+    if !key_eq(key(8), m.wrapping_add(MC_CREATOR)) { return R_BAD_DEST; }
+    let ca = check_auth(7);
+    if ca != 0 { return ca; }
+    if !is_token_prog_owned(9) || !tok_owner_is(9, m.wrapping_add(MC_CREATOR)) { return R_BAD_DEST; }
+    let mk = dat(5);
+    if load_u8(mk.wrapping_add(MK_STATUS)) != 2 { return R_CLOSING; }
+    let mid = ld(m, MC_MID);
+    // 1) ClaimResolved (op 17: [dex W, mkt W, pfl W]) if there is a leg
+    let h = dat(6);
+    if dlen(6) == PFL_SIZE {
+        let mut has_leg = false;
+        let mut i: u64 = 0;
+        while i < 8 {
+            let lp = h.wrapping_add(144).wrapping_add(i.wrapping_mul(104));
+            if load_u8(lp.wrapping_add(LG_ACTIVE)) != 0 && load_u64(lp.wrapping_add(LG_MID)) == mid { has_leg = true; }
+            i += 1;
+        }
+        if has_leg {
+            store_u8(X_DATA, 17);
+            xa(0, 4, true, false);
+            xa(1, 5, true, false);
+            xa(2, 6, true, false);
+            let r = xcall(core_id(), 3, 1, 0);
+            if r != 0 { return r; }
+        }
+        // 2) withdraw all house capital
+        let cap = ld(h, PF_CAP);
+        if cap > 0 {
+            let r = core_withdraw(4, 6, 7, 9, 10, 11, 12, n, n, cap);
+            if r != 0 { return r; }
+        }
+        // 3) op 19 CloseAccount(house): [acc W, authority S, dest W]
+        store_u8(X_DATA, 19);
+        xa(0, 6, true, false);
+        xa(1, 7, false, true);
+        xa(2, 8, true, false);
+        seeds_auth();
+        let r3 = xcall(core_id(), 3, 1, 1);
+        if r3 != 0 { return r3; }
+    }
+    // 4) close the Core Market if everything is withdrawn (else it stays: e.g. DEAD_INS_SHARES in the fund)
+    if ld(mk, MK_INS) == 0 && ld(mk, MK_REWARD) == 0 && dlen(5) == 464 {
+        store_u8(X_DATA, 19);
+        xa(0, 5, true, false);
+        xa(1, 7, false, true);
+        xa(2, 8, true, false);
+        seeds_auth();
+        let r4 = xcall(core_id(), 3, 1, 1);
+        if r4 != 0 { return r4; }
+    }
+    // 5) close mcfg
+    let lamv = lam(2);
+    set_lam(8, lam(8) + lamv);
+    set_lam(2, 0);
+    zero_words8(dat(2), MCFG_SIZE / 8);
+    st(cfg_dat(), CF_MARKETS, ld(cfg_dat(), CF_MARKETS) - 1);
+    0
+}
+
+fn zero_words8(p: u64, n: u64) {
+    let mut i: u64 = 0;
+    while i < n { store_u64(p + 8 * i, 0); i += 1; }
+}
+
+// ================================================================ op 13 CloseTrader
+// [user S W, cfg, core, dex, trader W, auth]  data [13] (portfolio empty: Core op 19 checks it)
+fn close_trader(n: u64) -> u64 {
+    if n < 6 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !signer(0) { return E_SIG; }
+    if check_core(2) != 0 { return R_BAD_PARAMS; }
+    let ca = check_auth(5);
+    if ca != 0 { return ca; }
+    seed2(0, sol::address_of_str("tp"), 2);
+    seed2(1, key(3), 32);
+    seed2(2, key(0), 32);
+    if !find_pda2(3, prog_key()) || !key_eq(X_ADDR, key(4)) { return R_BAD_PDA; }
+    store_u8(X_DATA, 19);
+    xa(0, 4, true, false);
+    xa(1, 5, false, true);
+    xa(2, 0, true, false);
+    seeds_auth();
+    xcall(core_id(), 3, 1, 1)
+}
+
+// ================================================================ op 14 Sweep (admin): tokens from auth_tok to the admin
+// [admin S, cfg, auth, auth_tok W, dest W, mint, tokProg]  data [14, amount (0 = all)]
+fn sweep(n: u64) -> u64 {
+    if n < 7 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !is_admin(0) { return R_UNAUTH; }
+    let ca = check_auth(2);
+    if ca != 0 { return ca; }
+    if !is_token_prog_owned(3) || !tok_owner_is(3, key(2)) { return R_BAD_DEST; }
+    if !is_token_prog_owned(4) || !tok_owner_is(4, cfg_dat().wrapping_add(CF_ADMIN)) { return R_BAD_DEST; }
+    let req = ixd64(1);
+    let amt = if req == 0 { tok_amount(3) } else { req };
+    if amt == 0 { return 0; }
+    store_u8(X_DATA, 12);
+    store_u64(X_DATA + 1, amt);
+    store_u8(X_DATA + 9, load_u8(dat(5).wrapping_add(44)));
+    xa(0, 3, true, false);
+    xa(1, 5, false, false);
+    xa(2, 4, true, false);
+    xa(3, 2, false, true);
+    xi(4, 6);
+    seeds_auth();
+    store_u64(X_IX, key(6));
+    store_u64(X_IX + 8, X_METAS);
+    store_u64(X_IX + 16, 4);
+    store_u64(X_IX + 24, X_DATA);
+    store_u64(X_IX + 32, 10);
+    store_u64(X_SIGNERS, X_SEEDS);
+    store_u64(X_SIGNERS + 8, 2);
+    invoke_signed(X_IX, X_INFOS, 5, X_SIGNERS, 1)
+}
+
+// ================================================================ op 15 SetTier (admin)
+// [admin S W, cfg, tcfg W (PDA ["tier"]), sys]  data [15, attestor(32), max_disc_bps u16, boost_bps u16]
+// The attestor (backend key) signs trades with a tier discount (at most max_disc) and sets the
+// boosted creator share flag (the boost comes out of the platform share, never more than it).
+fn set_tier(n: u64) -> u64 {
+    if n < 4 { return E_KEYS; }
+    let l = load_cfg(1);
+    if l != 0 { return l; }
+    if !is_admin(0) { return R_UNAUTH; }
+    if ix_len() < 37 { return E_IXDATA; }
+    let x = ix_data();
+    let md = load_u16(x.wrapping_add(33)) as u64;
+    let bo = load_u16(x.wrapping_add(35)) as u64;
+    if md > BPS || bo > BPS { return R_BAD_PARAMS; } prove! { (md ≤ 10000) × (bo ≤ 10000) };
+    if dlen(2) == 0 {
+        seed2(0, sol::address_of_str("tier"), 4);
+        if !find_pda2(1, prog_key()) || !key_eq(X_ADDR, key(2)) { return R_BAD_PDA; }
+        let r = create_pda_account(0, 2, 3, TIER_SIZE, prog_key());
+        if r != 0 { return r; }
+        store_u32(dat(2), MAGIC_TIER);
+        store_u8(dat(2).wrapping_add(4), load_u8(X_BUMP));
+    } else {
+        let lt = load_tier(2);
+        if lt != 0 { return lt; }
+    }
+    let t = dat(2);
+    memcpy(t.wrapping_add(T_ATTESTOR), x.wrapping_add(1), 32);
+    st(t, T_MAX_DISC, md);
+    st(t, T_BOOST, bo);
+    0
+}
+
+// entrypoint
+pub fn entrypoint(input: u64) -> u64 {
+    let n = load_accounts(input);
+    if n > MAX_ACC { return E_KEYS; }
+    if ix_len() < 1 { return E_IXDATA; }
+    let op = ixd8(0);
+    if op == 0 { return init_config(n); }
+    if op == 1 { return set_config(n); }
+    if op == 2 { return create_market(n); }
+    if op == 3 { return init_dex(n); }
+    if op == 4 { return crank(n); }
+    if op == 5 { return trade(n); }
+    if op == 6 { return init_trader(n); }
+    if op == 7 { return withdraw(n); }
+    if op == 8 { return liquidate(n); }
+    if op == 9 { return claim_fees(n); }
+    if op == 10 { return set_market(n); }
+    if op == 11 { return house_withdraw(n); }
+    if op == 12 { return close_market(n); }
+    if op == 13 { return close_trader(n); }
+    if op == 14 { return sweep(n); }
+    if op == 15 { return set_tier(n); }
+    E_IXDATA
+}

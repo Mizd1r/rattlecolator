@@ -1,0 +1,9 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌
+
+-- What a leg can lose before anyone can liquidate it, in bps of its size: five price moves of `move` with their
+-- cross terms, and the liquidation penalty on what the size has grown to. Rounded up, as Core rounds it.
+abbrev pub moves : ℕ → ℕ
+moves move = 5 * move + (move * move * 12 + 9999) / 10000
+
+abbrev pub worst : ℕ → ℕ → ℕ
+worst penalty move = moves move + (penalty + (penalty * moves move + 9999) / 10000)

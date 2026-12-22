@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the Rattle contracts into a copy of the insurance and core sources without moving any line or column of code.
+"""Writes the Rattle contracts into a copy of the ins, core and rc sources without moving any line or column of code.
 
 rattlec skips requires/ensures/prove!, but it stores the place of every overflow check (file:line:column) in the .so.
 So a contract takes the place of a comment line or goes to the end of a line, and the function body keeps its line
@@ -52,6 +52,20 @@ class File:
         found = [i for i, it in enumerate(self.lines) if it.strip() == line]
         assert len(found) == 1, (self.name, line, found)
         self.lines[found[0]] += " prove! { %s };" % claim
+
+    def after(self, code, claim, nth=0, of=1):
+        """prove! right after a piece of code inside a line that has no checks further on."""
+        found = [i for i, it in enumerate(self.lines) if code in it]
+        assert len(found) == of, (self.name, code, found)
+        i = found[nth]
+        self.lines[i] = self.lines[i].replace(code, code + " prove! { %s };" % claim, 1)
+
+    def instead(self, comment, claim):
+        """prove! in place of a comment line."""
+        found = [i for i, it in enumerate(self.lines) if it.strip() == comment]
+        assert comment.startswith("//") and len(found) == 1, (self.name, comment, found)
+        i = found[0]
+        self.lines[i] = self.lines[i][: self.lines[i].index("//")] + "prove! { %s };" % claim
 
     def save(self):
         assert len(self.lines) == self.count
@@ -182,3 +196,159 @@ core.prove("let rem = free_cap - amount;", "rem + amount ≡ free_cap")
 core.prove("let liq_fee = min64(max_fee, avail);", "liq_fee ≤ avail")
 core.prove("let fee_lock = liq_fee - fee_free;", "(fee_free ≤ free_cap) × (fee_lock ≤ leg_lock) × (fee_free + fee_lock ≡ liq_fee)")
 core.save()
+
+
+# ---------------------------------------------------------------- rc: markets, price, platform fees
+# Names such as creator_bps and max_disc exist only in crate/, tools/name_reads.py adds them.
+rc = File("programs/rc/rc.rt")
+rc.clause("fn min64(", "ensures { result ≡ min a b }")
+rc.clause("fn max64(", "ensures { result ≡ max a b }")
+rc.lift(
+    "fn mdiv(",
+    "ensures divisor { 0 < d } ensures below { result * d ≤ a * b } ensures word { result ≡ a * b / d % 2 ^ 64 } "
+    "ensures exact { a * b / d < 2 ^ 64 → result ≡ a * b / d }",
+)
+rc.clause("fn pow10(", "ensures { result ≡ 10 ^ e }")
+
+# fees
+split = "if cb + ib + pb != BPS { return R_BAD_PARAMS; }"
+for nth in 0, 1:
+    rc.after(split, "cb + ib + pb ≡ 10000", nth, 2)
+rc.prove("if md > BPS || bo > BPS { return R_BAD_PARAMS; }", "(md ≤ 10000) × (bo ≤ 10000)")
+rc.prove(
+    "let is = avail - cs - ps;",
+    "(cs + ps + is ≡ avail) × (bonus ≤ platform_bps) "
+    "× (cs * 10000 ≤ avail * (creator_bps + bonus)) × (ps * 10000 ≤ avail * (platform_bps - bonus)) }; "
+    "prove! { ((cs + ps) * 10000 ≤ avail * (creator_bps + platform_bps)) "
+    "× (creator_bps + platform_bps ≤ 10000 → avail * (10000 - (creator_bps + platform_bps)) ≤ is * 10000) }; "
+    "prove! { (creator_bps + platform_bps ≤ 10000 → is * 10000 < avail * (10000 - (creator_bps + platform_bps)) + 20000)",
+)
+rc.prove("if disc > ld(dat(9), T_MAX_DISC) { return R_BAD_PARAMS; }", "disc ≤ max_disc")
+rc.prove("let rb = mdiv(fee, disc, 2 * BPS);", "(rb * 20000 ≤ fee * disc) × (disc ≤ 10000 → 2 * rb ≤ fee)")
+
+# oracle price
+rc.prove("if age > ld(cfg_dat(), CF_PYTH_AGE) { return (0, 0, R_STALE); }", "age ≤ max_age")
+rc.prove(
+    "if mdiv(conf, BPS, p) > ld(cfg_dat(), CF_MAX_CONF) { return (0, 0, R_STALE); }",
+    "conf * 10000 < 2 ^ 64 * p → conf * 10000 < (max_conf + 1) * p",
+)
+rc.prove(
+    "let core_px = if e6 >= 0 { p * pow10(e6 as u64) * scale } else { mdiv(p, scale, pow10((0 - e6) as u64)) };",
+    "((k : ℕ) → e6 ≡ pos k → core_px ≡ p * 10 ^ k * scale) "
+    "× ((k : ℕ) → 0 < k → e6 +ℤ pos k ≡ pos 0 → core_px * 10 ^ k ≤ p * scale) "
+    "× ((k : ℕ) → 0 < k → e6 +ℤ pos k ≡ pos 0 → p * scale / 10 ^ k < 2 ^ 64 → core_px ≡ p * scale / 10 ^ k)",
+)
+PRICE = "(0 < result.0) × (result.0 ≤ 1000000000000)"
+rc.clause("fn pool_price(", "ensures { result.2 ≡ 0 → %s × (0 < result.1) }" % PRICE)
+band = "if px == 0 || px > 1_000_000_000_000 { return (0, 0, R_BAD_ORACLE); }"
+rc.after(
+    band,
+    "(flipped ≡ false → px * s * s ≤ 1000000 * scale * 2 ^ 128) × (flipped ≡ true → px * 2 ^ 128 ≤ s * s * (1000000 * scale))",
+    0, 2,
+)
+rc.after(
+    band,
+    "(px * qres ≤ bres * 1000000 * scale) × (bres * 1000000 * scale < px * qres + qres)",
+    1, 2,
+)
+rc.clause(
+    "fn clmm_tick_px(",
+    "ensures bound { result ≤ 1000000000000 } ensures up { 0 < result → pos 0 ≤ℤ t → mul ≤ result } "
+    "ensures down { t <ℤ pos 0 → result ≤ mul }",
+)
+rc.clause("fn clmm_price(", "ensures { result.2 ≡ 0 → %s }" % PRICE)
+rc.prove("total = w;", "total + max ts start ≡ now")
+rc.prove("if ts > start { return (0, 0, R_STALE); }", "(600 ≤ total) × (n ≤ 100)")
+rc.prove("let spot: u128 = (((s32 * s32) >> 32) * (mul as u128)) >> 32;", "spot * 2 ^ 128 ≤ s * s * mul")
+rc.prove("if spot == 0 || spot > 1_000_000_000_000 { return (0, 0, R_BAD_ORACLE); }", "(0 < spot) × (spot ≤ 1000000000000)")
+rc.prove("let liq: u128 = ((l * s32) >> 32) / 200;", "liq * 200 * 2 ^ 64 ≤ l * s")
+rc.clause(
+    "fn clmm_gap(",
+    "ensures covers { spot ≤ 1000000000000 → mark ≤ 1000000000000 → 0 < mark → "
+    "(spot * 10000 < mark * 10000 + result * mark) × (mark * 10000 < spot * 10000 + result * mark) } "
+    "ensures tight { spot ≤ 1000000000000 → mark ≤ 1000000000000 → 0 < mark → "
+    "result * mark ≤ max (spot - mark) (mark - spot) * 10000 + mark }",
+)
+rc.prove(
+    "if clmm_gap(ld(m, MC_LAST_PX), ld(mk, MK_MARK)) > CL_MAX_GAP { return R_ORACLE_GAP; }",
+    "open_spot ≤ 1000000000000 → open_mark ≤ 1000000000000 → 0 < open_mark → "
+    "(open_spot * 100 < open_mark * 101) × (open_mark * 99 < open_spot * 100)",
+)
+
+# market parameters, collateral and leverage
+rc.clause(
+    "fn risk_params(",
+    "ensures initial { result.0 ≡ 10000 / max_lev } ensures maintenance { result.1 ≡ result.0 / 2 } "
+    "ensures penalty { result.2 ≡ result.1 / 5 } ensures step { (result.3 ≤ 1500) × (result.1 + result.3 ≤ result.0) } "
+    "ensures survives { specs.worst result.2 result.3 ≤ result.1 } "
+    "ensures alive { 1 ≤ max_lev → max_lev ≤ 50 → 0 < result.3 }",
+)
+rc.prove(
+    "if !(max_lev >= 1 && max_lev <= 50 && start_lev >= 1 && start_lev <= max_lev && thin_lev >= 1) { return R_BAD_PARAMS; }",
+    "(1 ≤ start_lev) × (start_lev ≤ max_lev) × (max_lev ≤ 50) × (1 ≤ thin_lev)",
+)
+rc.prove(
+    "if !(depth > 0 && sexp <= 12 && max_fund >= 1 && max_fund <= 1000) { return R_BAD_PARAMS; }",
+    "(0 < depth) × (sexp ≤ 12) × (1 ≤ max_fund) × (max_fund ≤ 1000)",
+)
+rc.prove("if lim > maxl { lim = maxl; }", "lim ≤ maxl")
+rc.after("lim = ld(m, MC_THIN_LEV);", "new_lim ≡ thin_lev → (lim ≡ thin_lev) × (lim ≤ maxl)")
+rc.prove(
+    "if (notional as u128) > (lim as u128) * (coll as u128) { return R_LEVERAGE; }",
+    "(notional ≤ lim * coll) × (traw1 * trade_mark < 2 ^ 64 * 1000000 → traw1 * trade_mark < (lim * coll + 1) * 1000000)",
+)
+
+# price movement and funding
+rc.prove("let max_allowed = mdiv(old, eff, BPS);", "(eff ≤ raw_mm) × (max_allowed * 10000 ≤ old * eff)")
+rc.prove(
+    "let diff = if newp >= old { newp - old } else { old - newp };",
+    "(diff ≤ max_allowed) × (diff ≡ max (newp - old) (old - newp)) "
+    "× (newp ≤ max old target) × (min old target ≤ newp)",
+)
+rc.prove("let rate = min64(mdiv(ld(m, MC_FUND_K), hraw, ld(m, MC_DEPTH)), max_fund);", "rate ≤ max_fund")
+rc.prove(
+    "fe6 = min64(want, min64(rem, cap));",
+    "(diff + fe6 ≤ max_allowed) × (fe6 * 720000000 ≤ old * (rate * dt)) "
+    "× (fe6 * 720000000 ≤ old * (max_fund * dt)) × (dt ≤ 720000)",
+)
+rc.prove("if hlong { fsign = 1; }", "(hlong ≡ true → fsign ≡ 1) × (hlong ≡ false → fsign ≡ 0)")
+
+# trade price
+rc.prove(
+    "let habs1: u64 = if hs1 < 0 { (0 - hs1) as u64 } else { hs1 as u64 };",
+    "hraw0 + qty < 2 ^ 64 → (hlong0 ≡ buy → habs1 ≡ max (hraw0 - qty) (qty - hraw0)) × (hlong0 ≢ buy → habs1 ≡ hraw0 + qty)",
+)
+rc.prove(
+    "if bps >= max_bps { bps = if max_bps > 0 { max_bps - 1 } else { 0 }; }",
+    "(bps ≤ max_bps) × (0 < max_bps → bps < max_bps)",
+)
+rc.prove("let delta = mdiv(mark, bps, BPS);", "delta * 10000 ≤ mark * bps")
+rc.prove(
+    "let px = if buy { mark + delta } else { mark - delta };",
+    "(buy ≡ true → px ≡ mark + delta) × (buy ≡ false → px + delta ≡ mark) "
+    "× (px * 10000 ≤ mark * 10000 + mark * max_bps) × (mark * 10000 ≤ px * 10000 + mark * max_bps)",
+)
+rc.instead(
+    "// Core op 11 mode 4: pflL = buyer, pflS = seller; both owners = auth",
+    "limit ≢ 0 → (buy ≡ true → px ≤ limit) × (buy ≡ false → limit ≤ px)",
+)
+rc.prove("if (side == 0) != (spot > mark) { return 0; }", "(side ≡ 0 → mark < spot) × (side ≢ 0 → spot ≤ mark)")
+
+# liquidation against the house book of the market
+rc.prove("let lp = f + 144 + li * 104;", "(li < 8) × (lp + 104 ≤ f + 976)")
+rc.after("if !(eq < ld(lp, LG_CMM)) { return 116; }", "eq < need")
+rc.prove("let q = if raws == 0 || oi >= raws { raw_b } else { mdiv(raw_b, oi, raws) };", "(q ≤ raw_b) × (oi < raws → q * raws ≤ raw_b * oi)")
+rc.prove(
+    "let fee = min64(mdiv(notional, ld(mk, MK_LIQ_FEE), BPS), ld(dat(6), PF_CAP));",
+    "(fee ≤ cap) × (notional * 1000000 ≤ q * liq_mark) × (fee * 10000 ≤ notional * liq_bps)",
+)
+
+# heap tables and records in accounts: the index stays inside the table. Every call has to show it.
+rc.clause("fn xm(", "requires { slot < 20 }")
+rc.clause("fn xi(", "requires { slot < 20 }")
+rc.clause("fn xa(", "requires { slot < 20 }")
+rc.clause("fn seed2(", "requires { slot < 4 }")
+rc.clause("fn find_pda2(", "requires { n < 4 }")
+rc.clause("fn clmm_seg(", "requires { n < 100 }")
+rc.clause("fn clmm_rec(", "requires { idx < 100 }")
+rc.save()

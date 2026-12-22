@@ -520,3 +520,291 @@
  }
  
  /// Whether `token` is SPL Token or Token-2022; logs when it isn't.
+--- annotated/programs/rc/rc.rt
++++ crate/rc/src/lib.rt
+@@ -17,10 +17,10 @@
+ 
+ use sol::*;
+ 
+-#[path = "../../vendor/rattlec-109dccc/lib/cpi.rt"]
++// path
+ mod cpi;
+ use cpi::*;
+-#[path = "../common/accounts.rt"]
++// path
+ mod accounts;
+ use accounts::*;
+ 
+@@ -136,46 +136,46 @@
+ // ---- programs
+ fn pyth_receiver_id() -> u64 {
+     // rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ
+-    b"\x0c\xb7\xfa\xbb\x52\xf7\xa6\x48\xbb\x5b\x31\x7d\x9a\x01\x8b\x90\x57\xcb\x02\x47\x74\xfa\xfe\x01\xe6\xc4\xdf\x98\xcc\x38\x58\x81".as_ptr()
++    sol::address_of(b"\x0c\xb7\xfa\xbb\x52\xf7\xa6\x48\xbb\x5b\x31\x7d\x9a\x01\x8b\x90\x57\xcb\x02\x47\x74\xfa\xfe\x01\xe6\xc4\xdf\x98\xcc\x38\x58\x81")
+ }
+ fn pumpswap_id() -> u64 {
+     // pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA
+-    b"\x0c\x14\xde\xfc\x82\x5e\xc6\x76\x94\x25\x08\x18\xbb\x65\x40\x65\xf4\x29\x8d\x31\x56\xd5\x71\xb4\xd4\xf8\x09\x0c\x18\xe9\xa8\x63".as_ptr()
++    sol::address_of(b"\x0c\x14\xde\xfc\x82\x5e\xc6\x76\x94\x25\x08\x18\xbb\x65\x40\x65\xf4\x29\x8d\x31\x56\xd5\x71\xb4\xd4\xf8\x09\x0c\x18\xe9\xa8\x63")
+ }
+ fn ray_cpmm_id() -> u64 {
+     // CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C
+-    b"\xa9\x2a\x5a\x8b\x4f\x29\x59\x52\x84\x25\x50\xaa\x93\xfd\x5b\x95\xb5\xac\xe6\xa8\xeb\x92\x0c\x93\x94\x2e\x43\x69\x0c\x20\xec\x73".as_ptr()
++    sol::address_of(b"\xa9\x2a\x5a\x8b\x4f\x29\x59\x52\x84\x25\x50\xaa\x93\xfd\x5b\x95\xb5\xac\xe6\xa8\xeb\x92\x0c\x93\x94\x2e\x43\x69\x0c\x20\xec\x73")
+ }
+ fn ray_v4_id() -> u64 {
+     // 675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8
+-    b"\x4b\xd9\x49\xc4\x36\x02\xc3\x3f\x20\x77\x90\xed\x16\xa3\x52\x4c\xa1\xb9\x97\x5c\xf1\x21\xa2\xa9\x0c\xff\xec\x7d\xf8\xb6\x8a\xcd".as_ptr()
++    sol::address_of(b"\x4b\xd9\x49\xc4\x36\x02\xc3\x3f\x20\x77\x90\xed\x16\xa3\x52\x4c\xa1\xb9\x97\x5c\xf1\x21\xa2\xa9\x0c\xff\xec\x7d\xf8\xb6\x8a\xcd")
+ }
+ fn damm_v2_id() -> u64 {
+     // cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG
+-    b"\x09\x2d\x21\x35\x65\x7a\x15\x9c\x2b\x87\xd4\xb6\x6a\x70\xdb\x8e\x97\x52\x38\x9f\xf7\x6a\xaf\x20\x6c\xed\x06\x3a\x38\xf9\x5a\xed".as_ptr()
++    sol::address_of(b"\x09\x2d\x21\x35\x65\x7a\x15\x9c\x2b\x87\xd4\xb6\x6a\x70\xdb\x8e\x97\x52\x38\x9f\xf7\x6a\xaf\x20\x6c\xed\x06\x3a\x38\xf9\x5a\xed")
+ }
+ fn ray_clmm_id() -> u64 {
+     // CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK
+-    b"\xa5\xd5\xca\x9e\x04\xcf\x5d\xb5\x90\xb7\x14\xba\x2f\xe3\x2c\xb1\x59\x13\x3f\xc1\xc1\x92\xb7\x22\x57\xfd\x07\xd3\x9c\xb0\x40\x1e".as_ptr()
++    sol::address_of(b"\xa5\xd5\xca\x9e\x04\xcf\x5d\xb5\x90\xb7\x14\xba\x2f\xe3\x2c\xb1\x59\x13\x3f\xc1\xc1\x92\xb7\x22\x57\xfd\x07\xd3\x9c\xb0\x40\x1e")
+ }
+ fn token22_id() -> u64 {
+     // TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
+-    b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc".as_ptr()
++    sol::address_of(b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc")
+ }
+ fn clock_id() -> u64 {
+     // SysvarC1ock11111111111111111111111111111111
+-    b"\x06\xa7\xd5\x17\x18\xc7\x74\xc9\x28\x56\x63\x98\x69\x1d\x5e\xb6\x8b\x5e\xb8\xa3\x9b\x4b\x6d\x5c\x73\x55\x5b\x21\x00\x00\x00\x00".as_ptr()
++    sol::address_of(b"\x06\xa7\xd5\x17\x18\xc7\x74\xc9\x28\x56\x63\x98\x69\x1d\x5e\xb6\x8b\x5e\xb8\xa3\x9b\x4b\x6d\x5c\x73\x55\x5b\x21\x00\x00\x00\x00")
+ }
+ fn wsol_mint() -> u64 {
+     // So11111111111111111111111111111111111111112
+-    b"\x06\x9b\x88\x57\xfe\xab\x81\x84\xfb\x68\x7f\x63\x46\x18\xc0\x35\xda\xc4\x39\xdc\x1a\xeb\x3b\x55\x98\xa0\xf0\x00\x00\x00\x00\x01".as_ptr()
++    sol::address_of(b"\x06\x9b\x88\x57\xfe\xab\x81\x84\xfb\x68\x7f\x63\x46\x18\xc0\x35\xda\xc4\x39\xdc\x1a\xeb\x3b\x55\x98\xa0\xf0\x00\x00\x00\x00\x01")
+ }
+ fn usdc_mint() -> u64 {
+     // EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
+-    b"\xc6\xfa\x7a\xf3\xbe\xdb\xad\x3a\x3d\x65\xf3\x6a\xab\xc9\x74\x31\xb1\xbb\xe4\xc2\xd2\xf6\xe0\xe4\x7c\xa6\x02\x03\x45\x2f\x5d\x61".as_ptr()
++    sol::address_of(b"\xc6\xfa\x7a\xf3\xbe\xdb\xad\x3a\x3d\x65\xf3\x6a\xab\xc9\x74\x31\xb1\xbb\xe4\xc2\xd2\xf6\xe0\xe4\x7c\xa6\x02\x03\x45\x2f\x5d\x61")
+ }
+ fn system_id() -> u64 {
+-    b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".as_ptr()
++    sol::address_of(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+ }
+ 
+ // ---- own CPI region (more accounts than lib/cpi.rt)
+@@ -214,7 +214,7 @@
+ 
+ // signer seeds: group 0 = auth ["auth", bump]; group 1 (optional) in X_SEEDS2
+ fn seeds_auth() {
+-    store_u64(X_SEEDS, "auth".as_ptr());
++    store_u64(X_SEEDS, sol::address_of_str("auth"));
+     store_u64(X_SEEDS + 8, 4);
+     store_u64(X_SEEDS + 16, cfg_dat().wrapping_add(CF_AUTH_BUMP));
+     store_u64(X_SEEDS + 24, 1);
+@@ -262,7 +262,7 @@
+ fn check_core(i: u64) -> u64 { if key_eq(key(i), core_id()) { 0 } else { R_BAD_PARAMS } }
+ // auth: key of account i = PDA ["auth", bump]
+ fn check_auth(i: u64) -> u64 {
+-    store_u64(X_SEEDS2, "auth".as_ptr());
++    store_u64(X_SEEDS2, sol::address_of_str("auth"));
+     store_u64(X_SEEDS2 + 8, 4);
+     store_u64(X_SEEDS2 + 16, cfg_dat().wrapping_add(CF_AUTH_BUMP));
+     store_u64(X_SEEDS2 + 24, 1);
+@@ -327,7 +327,7 @@
+     if !signer(0) { return E_SIG; }
+     if ix_len() < 103 { return E_IXDATA; }
+     if dlen(1) != 0 { return R_INITED; }
+-    seed2(0, "cfg".as_ptr(), 3);
++    seed2(0, sol::address_of_str("cfg"), 3);
+     if !find_pda2(1, prog_key()) { return R_BAD_PDA; }
+     if !key_eq(X_ADDR, key(1)) { return R_BAD_PDA; }
+     let bump = load_u8(X_BUMP);
+@@ -336,7 +336,7 @@
+     let c = dat(1);
+     store_u32(c, MAGIC_CFG);
+     store_u8(c.wrapping_add(CF_BUMP), bump);
+-    seed2(0, "auth".as_ptr(), 4);
++    seed2(0, sol::address_of_str("auth"), 4);
+     if !find_pda2(1, prog_key()) { return R_BAD_PDA; }
+     store_u8(c.wrapping_add(CF_AUTH_BUMP), load_u8(X_BUMP));
+     memcpy(c.wrapping_add(CF_ADMIN), key(0), 32);
+@@ -409,8 +409,8 @@
+     let p = price as u64;
+     let cur = slot();
+     let age = if cur > posted { cur - posted } else { 0 };
+-    if age > ld(cfg_dat(), CF_PYTH_AGE) { return (0, 0, R_STALE); } prove! { age ≤ max_age };
+-    if mdiv(conf, BPS, p) > ld(cfg_dat(), CF_MAX_CONF) { return (0, 0, R_STALE); } prove! { conf * 10000 < 2 ^ 64 * p → conf * 10000 < (max_conf + 1) * p };
++    let max_age = ld(cfg_dat(), CF_PYTH_AGE); if age > max_age { return (0, 0, R_STALE); } prove! { age ≤ max_age };
++    let conf_bps = mdiv(conf, BPS, p); let max_conf = ld(cfg_dat(), CF_MAX_CONF); if conf_bps > max_conf { return (0, 0, R_STALE); } prove! { conf * 10000 < 2 ^ 64 * p → conf * 10000 < (max_conf + 1) * p };
+     // Core price = usd * 1e6 (size unit = 1e-6 of the asset) = price * 10^(expo + 6)
+     let e6 = (expo as i64) + 6;
+     let scale = ld(m, MC_SCALE);
+@@ -464,7 +464,7 @@
+ 
+ // 17 x u64 LE: 2^64 * 1.0001^-(2^i)
+ fn clmm_pow_tab() -> u64 {
+-    b"\x32\x41\x3d\x37\x72\x72\xf9\xff\x33\x69\x65\x5f\x0f\xe5\xf2\xff\xe6\xe4\x10\x7e\xca\xca\xe5\xff\x5a\x61\x0f\xd6\x43\x98\xcb\xff\x81\xc0\x98\xfa\x41\x3b\x97\xff\x38\x6a\xc9\x66\x64\xa1\x2e\xff\xa8\xa2\x99\x6a\x04\xee\x5d\xfe\xaf\x88\x0a\x90\xc7\x86\xbe\xfc\x17\x13\xc4\x3a\x25\xa7\x87\xf9\x06\x00\xb7\x22\x08\x2b\x39\xf3\x74\x9b\xc2\xa2\x75\x94\x15\xe7\xb9\x22\x20\xfd\xbd\xf3\x97\xd0\xe0\x0f\x87\x2d\x46\x46\xf7\xa9\xb9\xa1\xd2\x56\xa1\x69\xd8\x70\xda\x8f\xd0\x97\x5f\x13\xbe\x31\xe2\x84\x7a\x5b\x8b\x50\xaa\x09\x19\x81\xdb\xde\xf8\x6a\x5d\x00".as_ptr()
++    sol::address_of(b"\x32\x41\x3d\x37\x72\x72\xf9\xff\x33\x69\x65\x5f\x0f\xe5\xf2\xff\xe6\xe4\x10\x7e\xca\xca\xe5\xff\x5a\x61\x0f\xd6\x43\x98\xcb\xff\x81\xc0\x98\xfa\x41\x3b\x97\xff\x38\x6a\xc9\x66\x64\xa1\x2e\xff\xa8\xa2\x99\x6a\x04\xee\x5d\xfe\xaf\x88\x0a\x90\xc7\x86\xbe\xfc\x17\x13\xc4\x3a\x25\xa7\x87\xf9\x06\x00\xb7\x22\x08\x2b\x39\xf3\x74\x9b\xc2\xa2\x75\x94\x15\xe7\xb9\x22\x20\xfd\xbd\xf3\x97\xd0\xe0\x0f\x87\x2d\x46\x46\xf7\xa9\xb9\xa1\xd2\x56\xa1\x69\xd8\x70\xda\x8f\xd0\x97\x5f\x13\xbe\x31\xe2\x84\x7a\x5b\x8b\x50\xaa\x09\x19\x81\xdb\xde\xf8\x6a\x5d\x00")
+ }
+ 
+ // 1.0001^t * mul; |t| < 2^17. Q64 product of 1.0001^-(2^i)
+@@ -622,7 +622,7 @@
+ fn clmm_open(m: u64, mk: u64) -> u64 {
+     if !is_clmm(m) { return 0; }
+     if ld(mk, MK_LAST_ORACLE) != slot() { return R_STALE; } // crank in the same slot (same tx)
+-    if clmm_gap(ld(m, MC_LAST_PX), ld(mk, MK_MARK)) > CL_MAX_GAP { return R_ORACLE_GAP; } prove! { open_spot ≤ 1000000000000 → open_mark ≤ 1000000000000 → 0 < open_mark → (open_spot * 100 < open_mark * 101) × (open_mark * 99 < open_spot * 100) };
++    let open_spot = ld(m, MC_LAST_PX); let open_mark = ld(mk, MK_MARK); if clmm_gap(open_spot, open_mark) > CL_MAX_GAP { return R_ORACLE_GAP; } prove! { open_spot ≤ 1000000000000 → open_mark ≤ 1000000000000 → 0 < open_mark → (open_spot * 100 < open_mark * 101) × (open_mark * 99 < open_spot * 100) };
+     let lq = ld(m, MC_LAST_LIQ);
+     if lq < CL_MIN_LIQ || lq < ld(m, MC_THIN_LIQ) { return R_NO_LIQ; }
+     0
+@@ -734,7 +734,7 @@
+     if !(max_lev >= 1 && max_lev <= 50 && start_lev >= 1 && start_lev <= max_lev && thin_lev >= 1) { return R_BAD_PARAMS; } prove! { (1 ≤ start_lev) × (start_lev ≤ max_lev) × (max_lev ≤ 50) × (1 ≤ thin_lev) };
+     if !(depth > 0 && sexp <= 12 && max_fund >= 1 && max_fund <= 1000) { return R_BAD_PARAMS; } prove! { (0 < depth) × (sexp ≤ 12) × (1 ≤ max_fund) × (max_fund ≤ 1000) };
+     // mcfg PDA
+-    seed2(0, "mcfg".as_ptr(), 4);
++    seed2(0, sol::address_of_str("mcfg"), 4);
+     seed2(1, key(5), 32);
+     if !find_pda2(2, prog_key()) || !key_eq(X_ADDR, key(2)) { return R_BAD_PDA; }
+     if dlen(2) != 0 { return R_INITED; }
+@@ -778,7 +778,7 @@
+     st(m, MC_LAST_PX, if otype == 6 { load_u64(CL_SPOT) } else { px });
+     st(m, MC_LAST_LIQ, liq);
+     // insurance pool (InsuranceModule): PDA ["ins_pool", mkt, cooldown_le (, delay_le)]
+-    seed2(0, "ins_pool".as_ptr(), 8);
++    seed2(0, sol::address_of_str("ins_pool"), 8);
+     seed2(1, key(5), 32);
+     store_u64(X_TMP + 8, cooldown);
+     store_u64(X_TMP + 16, delay);
+@@ -813,7 +813,7 @@
+     if r1 != 0 { return r1; }
+     st(m, MC_MID, load_u64(dat(5).wrapping_add(MK_ID)));
+     // house portfolio: PDA ["hp", core_mkt], account owned by Core, portfolio owner auth
+-    seed2(0, "hp".as_ptr(), 2);
++    seed2(0, sol::address_of_str("hp"), 2);
+     seed2(1, key(5), 32);
+     if !find_pda2(2, prog_key()) || !key_eq(X_ADDR, key(6)) { return R_BAD_PDA; }
+     let r2 = create_pda_account(0, 6, 9, PFL_SIZE, core_id());
+@@ -839,7 +839,7 @@
+     if !signer(0) { return E_SIG; }
+     let cc = check_core(2);
+     if cc != 0 { return cc; }
+-    seed2(0, "dex".as_ptr(), 3);
++    seed2(0, sol::address_of_str("dex"), 3);
+     seed2(1, key(4), 32);
+     if !find_pda2(2, prog_key()) || !key_eq(X_ADDR, key(3)) { return R_BAD_PDA; }
+     if dlen(3) == 0 {
+@@ -958,7 +958,7 @@
+     let per = ld(m, MC_INS_PER_LEV);
+     let mut lim = if per == 0 { maxl } else { ld(m, MC_START_LEV) + ld(mk, MK_INS) / per };
+     if lim > maxl { lim = maxl; } prove! { lim ≤ maxl };
+-    if ld(m, MC_LAST_LIQ) < ld(m, MC_THIN_LIQ) && lim > ld(m, MC_THIN_LEV) { lim = ld(m, MC_THIN_LEV); prove! { new_lim ≡ thin_lev → (lim ≡ thin_lev) × (lim ≤ maxl) }; }
++    if ld(m, MC_LAST_LIQ) < ld(m, MC_THIN_LIQ) { let thin_lev = ld(m, MC_THIN_LEV); if lim > thin_lev { let new_lim = ld(m, MC_THIN_LEV); lim = new_lim; prove! { new_lim ≡ thin_lev → (lim ≡ thin_lev) × (lim ≤ maxl) }; } }
+     lim
+ }
+ 
+@@ -978,7 +978,7 @@
+     if !key_eq(key(4), m.wrapping_add(MC_DEX)) || !key_eq(key(5), m.wrapping_add(MC_CORE_MKT)) || !key_eq(key(7), m.wrapping_add(MC_HOUSE)) { return R_BAD_PARAMS; }
+     let ca = check_auth(8);
+     if ca != 0 { return ca; }
+-    seed2(0, "tp".as_ptr(), 2);
++    seed2(0, sol::address_of_str("tp"), 2);
+     seed2(1, key(4), 32);
+     seed2(2, key(0), 32);
+     if !find_pda2(3, prog_key()) || !key_eq(X_ADDR, key(6)) { return R_BAD_PDA; }
+@@ -994,7 +994,7 @@
+     if disc > 0 {
+         if n < 15 { return E_KEYS; }
+         if !is_attestor(10, 9) { return R_UNAUTH; }
+-        if disc > ld(dat(9), T_MAX_DISC) { return R_BAD_PARAMS; } prove! { disc ≤ max_disc };
++        let max_disc = ld(dat(9), T_MAX_DISC); if disc > max_disc { return R_BAD_PARAMS; } prove! { disc ≤ max_disc };
+         if !is_token_prog_owned(11) || !tok_owner_is(11, key(0)) { return R_BAD_DEST; }
+     }
+     let mk = dat(5);
+@@ -1052,7 +1052,7 @@
+         if oe != 0 { return oe; }
+         let f = dat(6);
+         let coll = ld(f, PF_CAP) + ld(f, PF_LOCKED);
+-        let notional = mdiv(traw1, ld(mk, MK_MARK), 1_000_000);
++        let trade_mark = ld(mk, MK_MARK); let notional = mdiv(traw1, trade_mark, 1_000_000);
+         let lim = lev_limit(m, mk);
+         if (notional as u128) > (lim as u128) * (coll as u128) { return R_LEVERAGE; } prove! { (notional ≤ lim * coll) × (traw1 * trade_mark < 2 ^ 64 * 1000000 → traw1 * trade_mark < (lim * coll + 1) * 1000000) };
+     }
+@@ -1079,7 +1079,7 @@
+     if check_core(2) != 0 { return R_BAD_PARAMS; }
+     let ca = check_auth(5);
+     if ca != 0 { return ca; }
+-    seed2(0, "tp".as_ptr(), 2);
++    seed2(0, sol::address_of_str("tp"), 2);
+     seed2(1, key(3), 32);
+     seed2(2, key(0), 32);
+     if !find_pda2(3, prog_key()) || !key_eq(X_ADDR, key(4)) { return R_BAD_PDA; }
+@@ -1104,7 +1104,7 @@
+     if check_core(2) != 0 { return R_BAD_PARAMS; }
+     let ca = check_auth(5);
+     if ca != 0 { return ca; }
+-    seed2(0, "tp".as_ptr(), 2);
++    seed2(0, sol::address_of_str("tp"), 2);
+     seed2(1, key(3), 32);
+     seed2(2, key(0), 32);
+     if !find_pda2(3, prog_key()) || !key_eq(X_ADDR, key(4)) { return R_BAD_PDA; }
+@@ -1245,7 +1245,7 @@
+     let free = ld(f, PF_CAP);
+     let lock = ld(lp, LG_LOCKED);
+     let eq = free + lock + ld(lp, LG_POS_PNL);
+-    if !(eq < ld(lp, LG_CMM)) { return 116; } prove! { eq < need }; // Core healthy
++    let need = ld(lp, LG_CMM); if !(eq < need) { return 116; } prove! { eq < need }; // Core healthy
+     // 2) close at the mark: effective leg size
+     let raw_b = ld(lp, LG_RAW);
+     let oi = if vlong { ld(mk, MK_OI_L) } else { ld(mk, MK_OI_S) };
+@@ -1270,8 +1270,8 @@
+     if r1 != 0 { return r1; }
+     if vraw > 0 && leg_pos(dat(6), mid).0 != 0 { return R_BAD_PARAMS; }
+     // 3) liquidation fee from the victim's remainder
+-    let notional = mdiv(q, ld(mk, MK_MARK), 1_000_000);
+-    let fee = min64(mdiv(notional, ld(mk, MK_LIQ_FEE), BPS), ld(dat(6), PF_CAP)); prove! { (fee ≤ cap) × (notional * 1000000 ≤ q * liq_mark) × (fee * 10000 ≤ notional * liq_bps) };
++    let liq_mark = ld(mk, MK_MARK); let notional = mdiv(q, liq_mark, 1_000_000);
++    let liq_bps = ld(mk, MK_LIQ_FEE); let full_fee = mdiv(notional, liq_bps, BPS); let cap = ld(dat(6), PF_CAP); let fee = min64(full_fee, cap); prove! { (fee ≤ cap) × (notional * 1000000 ≤ q * liq_mark) × (fee * 10000 ≤ notional * liq_bps) };
+     if fee > 0 {
+         let r2 = core_withdraw(4, 6, 12, 7, 8, 9, 10, 13, n, fee);
+         if r2 != 0 { return r2; }
+@@ -1325,8 +1325,8 @@
+         if lt != 0 { return lt; }
+         bonus = min64(ld(dat(13), T_BOOST), ld(c, CF_PLATFORM_BPS));
+     }
+-    let cs = mdiv(avail, ld(c, CF_CREATOR_BPS) + bonus, BPS);
+-    let ps = mdiv(avail, ld(c, CF_PLATFORM_BPS) - bonus, BPS);
++    let creator_bps = ld(c, CF_CREATOR_BPS); let cs = mdiv(avail, creator_bps + bonus, BPS);
++    let platform_bps = ld(c, CF_PLATFORM_BPS); let ps = mdiv(avail, platform_bps - bonus, BPS);
+     let is = avail - cs - ps; prove! { (cs + ps + is ≡ avail) × (bonus ≤ platform_bps) × (cs * 10000 ≤ avail * (creator_bps + bonus)) × (ps * 10000 ≤ avail * (platform_bps - bonus)) }; prove! { ((cs + ps) * 10000 ≤ avail * (creator_bps + platform_bps)) × (creator_bps + platform_bps ≤ 10000 → avail * (10000 - (creator_bps + platform_bps)) ≤ is * 10000) }; prove! { (creator_bps + platform_bps ≤ 10000 → is * 10000 < avail * (10000 - (creator_bps + platform_bps)) + 20000) };
+     if cs > 0 {
+         let r = core_claim(4, 5, 6, 7, 8, 9, 12, cs);
+@@ -1507,7 +1507,7 @@
+     if check_core(2) != 0 { return R_BAD_PARAMS; }
+     let ca = check_auth(5);
+     if ca != 0 { return ca; }
+-    seed2(0, "tp".as_ptr(), 2);
++    seed2(0, sol::address_of_str("tp"), 2);
+     seed2(1, key(3), 32);
+     seed2(2, key(0), 32);
+     if !find_pda2(3, prog_key()) || !key_eq(X_ADDR, key(4)) { return R_BAD_PDA; }
+@@ -1567,7 +1567,7 @@
+     let bo = load_u16(x.wrapping_add(35)) as u64;
+     if md > BPS || bo > BPS { return R_BAD_PARAMS; } prove! { (md ≤ 10000) × (bo ≤ 10000) };
+     if dlen(2) == 0 {
+-        seed2(0, "tier".as_ptr(), 4);
++        seed2(0, sol::address_of_str("tier"), 4);
+         if !find_pda2(1, prog_key()) || !key_eq(X_ADDR, key(2)) { return R_BAD_PDA; }
+         let r = create_pda_account(0, 2, 3, TIER_SIZE, prog_key());
+         if r != 0 { return r; }
+@@ -1584,8 +1584,8 @@
+     0
+ }
+ 
+-#[entrypoint]
+-fn entrypoint(input: u64) -> u64 {
++// entrypoint
++pub fn entrypoint(input: u64) -> u64 {
+     let n = load_accounts(input);
+     if n > MAX_ACC { return E_KEYS; }
+     if ix_len() < 1 { return E_IXDATA; }

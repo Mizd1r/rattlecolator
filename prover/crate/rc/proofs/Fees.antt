@@ -1,0 +1,54 @@
+-- The split of a market's fees. No axioms.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Nat use div-le_of_le-mul, lt-div-mul-add, mul-le-mul_left
+from std.Path use ap, ◌≡◌
+
+-- The creator and the platform together never get more than their two shares. `kept` is the platform's, less the bonus.
+pub both-below :
+  (avail creator bonus kept platform cs ps : ℕ) →
+  kept + bonus ≡ platform →
+  cs * 10000 ≤ avail * (creator + bonus) →
+  ps * 10000 ≤ avail * kept →
+  (cs + ps) * 10000 ≤ avail * (creator + platform)
+both-below avail creator bonus kept platform cs ps whole one two =
+  let sum : avail * (kept + bonus) ≡ avail * platform = ap (λ t. avail * t) whole in
+  omega (sum, one, two)
+
+-- What is left for the insurance fund is at least its own share.
+pub rest-above :
+  (avail shares rest paid left : ℕ) →
+  shares + rest ≡ 10000 →
+  paid + left ≡ avail →
+  paid * 10000 ≤ avail * shares →
+  avail * rest ≤ left * 10000
+rest-above avail shares rest paid left whole split below =
+  let sum : avail * (shares + rest) ≡ avail * 10000 = ap (λ t. avail * t) whole in
+  omega (sum, split, below)
+
+-- And at most two units more, the parts that rounding down leaves.
+pub rest-below :
+  (avail shares rest one two cs ps left : ℕ) →
+  shares + rest ≡ 10000 →
+  one + two ≡ shares →
+  cs + ps + left ≡ avail →
+  avail * one < cs * 10000 + 10000 →
+  avail * two < ps * 10000 + 10000 →
+  left * 10000 < avail * rest + 20000
+rest-below avail shares rest one two cs ps left whole parts split first second =
+  let sum : avail * (shares + rest) ≡ avail * 10000 = ap (λ t. avail * t) whole in
+  let shared : avail * (one + two) ≡ avail * shares = ap (λ t. avail * t) parts in
+  omega (sum, shared, split, first, second)
+
+-- A share of at most the whole fits the word that the total fits, so nothing is cut off.
+pub share-fits : (avail bps : ℕ) → bps ≤ 10000 → avail < 2 ^ 64 → avail * bps / 10000 < 2 ^ 64
+share-fits avail bps small fits =
+  let below : avail * bps / 10000 ≤ avail =
+    div-le_of_le-mul 10000 (let h : avail * bps ≤ avail * 10000 = mul-le-mul_left avail small in omega h) in
+  omega (below, fits)
+
+pub share-tight :
+  (avail bps share : ℕ) → share ≡ avail * bps / 10000 → avail * bps < share * 10000 + 10000
+share-tight avail bps share is =
+  let tight : avail * bps < avail * bps / 10000 * 10000 + 10000 = lt-div-mul-add omega in
+  omega (is, tight)

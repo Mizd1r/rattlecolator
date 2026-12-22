@@ -41,4 +41,6 @@ pub fn store_u64(_at: u64, _value: u64) { loop {} }
 pub fn slot() -> u64 { loop {} }
 pub fn memcpy(_to: u64, _from: u64, _length: u64) { loop {} }
 pub fn invoke_signed(_ix: u64, _infos: u64, _n_infos: u64, _seeds: u64, _n_seeds: u64) -> u64 { loop {} }
+pub fn rent_minimum(_bytes: u64) -> u64 { loop {} }
+pub fn create_program_address(_seeds: u64, _n: u64, _program: u64, _out: u64) -> u64 { loop {} }
 pub fn try_find_program_address(_seeds: u64, _n: u64, _program: u64, _out: u64, _bump: u64) -> u64 { loop {} }

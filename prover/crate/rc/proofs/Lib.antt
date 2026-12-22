@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Fees
+pub mod Prices
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rc.crate.needs use claim_fees-prove-2-goal, claim_fees-prove-3-goal
+from Rattle.rc.crate.proofs.Fees use both-below, rest-above, rest-below, share-fits, share-tight
+from Rattle.rc.crate.proofs.Prices use first-below, second-below, spot-below
+from std.Path use ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+pub ruleset pool_price-default_tactic = (auto, first-below, second-below)
+
+pub ruleset clmm_price-default_tactic = (auto, spot-below)
+
+-- What each part gets, and that they add up, is `prove`, which the usual tactic answers. The other two follow from it.
+pub claim_fees-prove-2 {𝓁} : claim_fees-prove-2-goal {𝓁}
+claim_fees-prove-2 known =
+  let avail : ℕ = known.ld-avail.result in
+  let creator : ℕ = known.ld-creator_bps.result in
+  let platform : ℕ = known.ld-platform_bps.result in
+  let bonus : ℕ = known.if-load_u8-ne0.bonus in
+  let cs : ℕ = known.mdiv-cs.result in
+  let ps : ℕ = known.mdiv-ps.result in
+  let both : (cs + ps) * 10000 ≤ avail * (creator + platform) =
+    both-below avail creator bonus (platform - bonus) platform cs ps (omega known.prove.1) known.prove.2 known.prove.3 in
+  ( both,
+    λ small.
+      rest-above avail (creator + platform) (10000 - (creator + platform)) (cs + ps) known.is.result (omega small)
+        known.prove.0 both )
+
+pub claim_fees-prove-3 {𝓁} : claim_fees-prove-3-goal {𝓁}
+claim_fees-prove-3 known small =
+  let avail : ℕ = known.ld-avail.result in
+  let creator : ℕ = known.ld-creator_bps.result in
+  let platform : ℕ = known.ld-platform_bps.result in
+  let bonus : ℕ = known.if-load_u8-ne0.bonus in
+  let kept : ℕ = platform - bonus in
+  let cs : ℕ = known.mdiv-cs.result in
+  let ps : ℕ = known.mdiv-ps.result in
+  let whole : kept + bonus ≡ platform = omega known.prove.1 in
+  rest-below avail (creator + platform) (10000 - (creator + platform)) (creator + bonus) kept cs ps known.is.result
+    (omega small) (omega whole) known.prove.0
+    (share-tight avail (creator + bonus) cs
+      (known.mdiv-cs.ensures.exact (share-fits avail (creator + bonus) (omega (small, whole)) known.ld-avail.range)))
+    (share-tight avail kept ps
+      (known.mdiv-ps.ensures.exact (share-fits avail kept (omega (small, whole)) known.ld-avail.range)))
