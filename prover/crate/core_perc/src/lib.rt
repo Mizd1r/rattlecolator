@@ -1,0 +1,1192 @@
+#![dialect(Rust)]
+//! Percolator Core in Rattle: a line-by-line port of percolator-lean @ 2899161 (toly)
+//! `Percolator/Core/{SimpleOps,VaultOps,TradeAndLiqOps,Dispatch}.lean` + the kernels in `kern.rt`.
+//!
+//! 21 live operations with Lean's ABI, account layout and error codes:
+//!   0 InitDex, 2 CreateMarket, 4 UpdateOracle, 5 InitPortfolio, 6 DepositCollateral,
+//!   7 WithdrawCollateral, 8 DepositInsurance, 9 WithdrawInsurance, 10 RefreshLeg, 11 Trade,
+//!   12 Liquidate, 13 ClearDeadLeg, 14 StartWindDown, 16 ResolveMarket, 17 ClaimResolved,
+//!   19 CloseAccount, 21 ClaimReward, 22 SetPortfolioMatcher, 23 TradeWithMatcher,
+//!   24 DepositBuffer, 25 WithdrawBuffer. Any other code: 123 (invalidInstruction).
+//!
+//! Differences from Lean: overflow in the inner buckets and in mulDiv64 aborts
+//! (the transaction reverts, with a different error code); at most 32 accounts per instruction.
+
+use sol::*;
+
+// path
+mod cpi;
+use cpi::*;
+// path
+mod system;
+// path
+mod token;
+// path
+mod accounts;
+use accounts::*;
+// path
+mod kern;
+use kern::*;
+
+const TOKEN_ACC_SIZE: u64 = 165;
+const INPUT_AT: u64 = 0x3_0000_1060;
+
+// index of the account that duplicate i repeats (first byte of its entry in the input)
+fn dup_target(i: u64) -> u64 {
+    let mut at = load_u64(INPUT_AT) + 8;
+    let mut j: u64 = 0;
+    while j < i {
+        at = entry_after(at);
+        j += 1;
+    }
+    load_u8(at) as u64
+}
+
+// parseStrictK: n >= k, then the first k are not duplicates
+fn parse_strict(n: u64, k: u64) -> u64 {
+    if n < k { return E_KEYS; }
+    if !no_dups(k) { return E_ALIAS; }
+    0
+}
+
+// checkFreshAccount: writable, owner + length, magic 0 (AccountAlreadyInitialized)
+fn check_fresh_account(i: u64, size: u64) -> u64 {
+    if !writable(i) { return E_ACCDATA; }
+    if !key_eq(owner(i), prog_key()) { return E_OWNER; }
+    if dlen(i) != size { return E_ACCDATA; }
+    if load_u32(dat(i)) != 0 { return E_INITED; }
+    0
+}
+
+// seeds of the vault PDA ["dvlt", dex, bump] (dex = account di); number of seeds
+fn vault_seeds(di: u64) -> u64 {
+    cpi_seed(0, sol::address_of_str("dvlt"), 4);
+    cpi_seed(1, key(di), 32);
+    cpi_seed(2, dat(di).wrapping_add(DX_VAULT_BUMP), 1);
+    3
+}
+
+// transfer out of the Dex vault: tokenTransferCheckedSigned(tokProg, vault, mint, dest, vault)
+fn vault_pay(di: u64, vault: u64, mint: u64, dest: u64, tokp: u64, amount: u64) -> u64 {
+    let ns = vault_seeds(di);
+    token::transfer_checked(hdr(vault), hdr(mint), hdr(dest), hdr(vault), hdr(tokp), amount, load_u8(dat(di).wrapping_add(DX_DECIMALS)), ns)
+}
+
+// ---- Token-2022: mint extension policy (LeanSVM.Token2022)
+fn rejected_mint_ext(ty: u64, kyc: bool) -> bool {
+    if ty == 1 || ty == 14 || ty == 9 || ty == 10 || ty == 26 || ty == 28 || ty == 4 || ty == 16 || ty == 3 || ty == 24 || ty == 25 {
+        return true;
+    }
+    if !kyc && (ty == 12 || ty == 6) { return true; }
+    false
+}
+
+fn scan_mint_extensions(p: u64, len: u64, kyc: bool) -> u64 {
+    let mut rem = len - 166;
+    let mut cur: u64 = 166;
+    while rem > 0 {
+        if rem == 1 {
+            if load_u8(p + cur) != 0 { return E_ACCDATA; }
+            return 0;
+        }
+        let ty = load_u16(p + cur) as u64;
+        if ty == 0 { return 0; }
+        if ty > 28 { return E_ACCDATA; }
+        if rem < 4 { return E_ACCDATA; }
+        let size = load_u16(p + cur + 2) as u64;
+        if size > rem - 4 { return E_ACCDATA; }
+        if rejected_mint_ext(ty, kyc) { return E_ACCDATA; }
+        rem = rem - 4 - size;
+        cur = cur + 4 + size;
+    }
+    0
+}
+
+// requireCollateralMint(mint, tokProg, decimals, allowKyc, IllegalOwner, InvalidAccountData, Uninitialized, 103)
+fn require_collateral_mint(mint: u64, tokp: u64, decimals: u64, kyc: bool) -> u64 {
+    if !key_eq(owner(mint), key(tokp)) { return E_OWNER; }
+    let p = dat(mint);
+    let len = dlen(mint);
+    if len != 82 {
+        if !key_eq(key(tokp), token_2022_id()) { return E_ACCDATA; }
+        if !(len >= 166 && len != 355) { return E_ACCDATA; }
+        if load_u8(p.wrapping_add(165)) != 1 { return E_ACCDATA; }
+        let e = scan_mint_extensions(p, len, kyc);
+        if e != 0 { return e; }
+    }
+    if load_u8(p.wrapping_add(45)) != 1 { return E_UNINIT; }
+    if (load_u8(p.wrapping_add(44)) as u64) != decimals { return E_PARAMS; }
+    if !kyc {
+        if load_u32(p.wrapping_add(46)) != 0 { return E_PARAMS; }
+    }
+    0
+}
+
+// ================================================================ op 0 InitDex
+// [dex W, admin S, mint, vaultPda W, tokProg, sysProg]  data [0, bump, decimals, allowFreeze, rent u64]
+fn handle_init_dex(n: u64) -> u64 {
+    let p = parse_strict(n, 6);
+    if p != 0 { return p; }
+    if ix_len() < 12 { return E_IXDATA; }
+    if !signer(1) { return E_SIG; }
+    if !writable(3) { return E_ACCDATA; }
+    if signer(3) { return E_PARAMS; }
+    let c = check_fresh_account(0, DEX_SIZE);
+    if c != 0 { return c; }
+    let t = check_token_prog(4);
+    if t != 0 { return t; }
+    let s = check_sys_prog(5);
+    if s != 0 { return s; }
+    let bump = ixd8(1);
+    let decimals = ixd8(2);
+    let allow_freeze = ixd8(3);
+    let rent = load_u64(ix_data().wrapping_add(4));
+    if !(allow_freeze <= 1 && rent >= 2_039_280) { return E_PARAMS; }
+    let cm = require_collateral_mint(2, 4, decimals, allow_freeze == 1);
+    if cm != 0 { return cm; }
+    let cur_lam = lam(3);
+    if cur_lam < rent {
+        let r = system::transfer(hdr(1), hdr(3), hdr(5), rent - cur_lam, 0);
+        if r != 0 { return r; }
+    }
+    cpi_seed(0, sol::address_of_str("dvlt"), 4);
+    cpi_seed(1, key(0), 32);
+    cpi_seed(2, ix_data() + 1, 1);
+    let r1 = system::allocate(hdr(3), hdr(5), TOKEN_ACC_SIZE, 3);
+    if r1 != 0 { return r1; }
+    cpi_seed(0, sol::address_of_str("dvlt"), 4);
+    cpi_seed(1, key(0), 32);
+    cpi_seed(2, ix_data() + 1, 1);
+    let r2 = system::assign(hdr(3), hdr(5), key(4), 3);
+    if r2 != 0 { return r2; }
+    // InitializeAccount3 { owner = vault }
+    store_u8(CPI_DATA, 18);
+    memcpy(CPI_DATA + 1, key(3), 32);
+    cpi_meta(0, key(3), true, false);
+    cpi_meta(1, key(2), false, false);
+    cpi_info(0, hdr(3));
+    cpi_info(1, hdr(2));
+    let r3 = cpi_call(key(4), 2, 33, 2, 0);
+    if r3 != 0 { return r3; }
+    let d = dat(0);
+    zero_words(d, DEX_SIZE / 8);
+    store_u32(d, MAGIC_DEX as u32);
+    st8(d, DX_VAULT_BUMP, bump);
+    st8(d, DX_DECIMALS, decimals);
+    st8(d, DX_ALLOW_FREEZE, allow_freeze);
+    memcpy(d.wrapping_add(DX_QUOTE_MINT), key(2), 32);
+    memcpy(d.wrapping_add(DX_VAULT_PDA), key(3), 32);
+    st(d, DX_NEXT_MKT, 1);
+    0
+}
+
+// ================================================================ op 2 CreateMarket
+// [dex W, mkt W, mint, oracleAuth]  data [2, initPrice, imBps, mmBps, liqFeeBps, tradeFeeBps,
+//   maxMoveBps, maxOi, (57 reserved), maxStaleness@65, minMm@73, rewardRecipient@81 (32),
+//   fundingCfg@113, maxFrontBps u16@121, insuranceAuth@123 (32), bufferAuth@155 (32)]
+fn handle_create_market(n: u64) -> u64 {
+    let p = parse_strict(n, 4);
+    if p != 0 { return p; }
+    let il = ix_len();
+    if il < 81 { return E_IXDATA; }
+    if !writable(0) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_fresh_account(1, MKT_SIZE);
+    if c1 != 0 { return c1; }
+    let d = dat(0);
+    if !key_eq(d.wrapping_add(DX_QUOTE_MINT), key(2)) { return E_MINT_MM; }
+    let x = ix_data();
+    let init_price = load_u64(x.wrapping_add(1));
+    let im = load_u64(x.wrapping_add(9));
+    let mm = load_u64(x.wrapping_add(17));
+    let liq = load_u64(x.wrapping_add(25));
+    let tfee = load_u64(x.wrapping_add(33));
+    let mmove = load_u64(x.wrapping_add(41));
+    let max_oi = load_u64(x.wrapping_add(49));
+    let max_stale = load_u64(x.wrapping_add(65));
+    let min_mm = load_u64(x.wrapping_add(73));
+    let fcfg = if il >= 121 { load_u64(x.wrapping_add(113)) } else { 0 };
+    let mfb = if il >= 123 { load_u16(x.wrapping_add(121)) as u64 } else { 0 };
+    if !(min_mm > 0) { return E_PARAMS; }
+    if !(mfb <= BPS_DEN) { return E_PARAMS; }
+    if tfee > 0 {
+        if !(il >= 113) { return E_PARAMS; }
+        if is_zero_key(x + 81) { return E_PARAMS; }
+    }
+    if !(init_price > 0 && init_price <= MAX_PRICE) { return E_PARAMS; }
+    if !(max_stale >= 1 && max_stale <= MAX_STALENESS) { return E_PARAMS; }
+    if !(mm > 0 && mm < im && im <= BPS_DEN) { return E_PARAMS; }
+    if !(liq <= mm && mmove <= 1500) { return E_PARAMS; }
+    let k5 = 5 * mmove + (mmove * mmove * 12 + 9999) / 10000;
+    let liq5 = liq + (liq * k5 + 9999) / 10000;
+    let (s1, e1) = ck_add(k5, liq5);
+    if e1 != 0 { return e1; }
+    let (s2, e2) = ck_add(mm, mmove);
+    if e2 != 0 { return e2; }
+    if !(s1 <= mm && s2 <= im) { return E_PARAMS; }
+    if !(tfee <= 1000 && max_oi > 0 && max_oi <= MAX_OI) { return E_PARAMS; }
+    let fc = check_funding_cfg(fcfg);
+    if fc != 0 { return fc; }
+    let init_not = mul_div_ceil(max_oi, init_price, POS_SCALE);
+    if !(init_not <= MAX_MKT_NOTIONAL) { return E_PARAMS; }
+    let mid = ld(d, DX_NEXT_MKT);
+    let (nm, e3) = ck_add(mid, 1);
+    if e3 != 0 { return e3; }
+    st(d, DX_NEXT_MKT, nm);
+    let m = dat(1);
+    zero_words(m, MKT_SIZE / 8);
+    store_u32(m, MAGIC_MARKET as u32);
+    st8(m, MK_STATUS, STATUS_ACTIVE);
+    store_u16(m.wrapping_add(MK_MAX_FRONT), mfb as u16);
+    st(m, MK_ID, mid);
+    memcpy(m.wrapping_add(MK_DEX), key(0), 32);
+    memcpy(m.wrapping_add(MK_ORACLE_AUTH), key(3), 32);
+    st(m, MK_MARK, init_price);
+    st(m, MK_LAST_ORACLE, slot());
+    st(m, MK_MAX_STALE, max_stale);
+    st(m, MK_IM, im);
+    st(m, MK_MM, mm);
+    st(m, MK_LIQ_FEE, liq);
+    st(m, MK_TRADE_FEE, tfee);
+    st(m, MK_MAX_MOVE, mmove);
+    st(m, MK_MAX_OI, max_oi);
+    st(m, MK_ADL_L, ADL_ONE);
+    st(m, MK_ADL_S, ADL_ONE);
+    st(m, MK_K_L, K_ZERO);
+    st(m, MK_K_S, K_ZERO);
+    st(m, MK_MIN_MM, min_mm);
+    if il >= 113 { memcpy(m.wrapping_add(MK_REW_RCPT), x.wrapping_add(81), 32); }
+    st(m, MK_FUND_CFG, fcfg);
+    st(m, MK_PREM, PREM_ZERO);
+    if il >= 155 { memcpy(m.wrapping_add(MK_INS_AUTH), x.wrapping_add(123), 32); }
+    if il >= 187 { memcpy(m.wrapping_add(MK_BUF_AUTH), x.wrapping_add(155), 32); }
+    0
+}
+
+// winnerGainK
+fn winner_gain_k(oi_w: u64, r_w: u64, dk: u64) -> u64 ensures bound { result ≤ dk } ensures below { result * r_w ≤ oi_w * dk } {
+    if r_w == 0 || oi_w >= r_w { dk } else { mul_div(oi_w, dk, r_w) }
+}
+
+// applySidePay
+fn apply_side_pay(m: u64, win_long: bool, delta: u64) -> u64 {
+    if delta == 0 { return 0; }
+    let oi_w = if win_long { ld(m, MK_OI_L) } else { ld(m, MK_OI_S) };
+    let r_w = if win_long { ld(m, MK_RAW_L) } else { ld(m, MK_RAW_S) };
+    let oi_l = if win_long { ld(m, MK_OI_S) } else { ld(m, MK_OI_L) };
+    let r_l = if win_long { ld(m, MK_RAW_S) } else { ld(m, MK_RAW_L) };
+    if delta > U64MAX / K_SCALE { return E_OVERFLOW; }
+    let dk = delta * K_SCALE;
+    let gain = winner_gain_k(oi_w, r_w, dk);
+    if win_long { inc(m, MK_K_L, gain); } else { inc(m, MK_K_S, gain); }
+    let loss = if r_l == 0 { dk } else { mul_div_ceil(oi_l, dk, r_l) }; prove! { oi_w ≡ oi_l → 0 < r_l → gain * r_w ≤ loss * r_l };
+    if win_long { dec(m, MK_K_S, loss); } else { dec(m, MK_K_L, loss); }
+    0
+}
+
+// oraclePremium
+fn oracle_premium(empty: bool, cfg: u64, dt: u64, stored: u64) -> u64 {
+    let slots = (cfg >> 48) & 0xFFFF;
+    if empty { return PREM_ZERO; }
+    if slots == 0 || dt == 0 { return stored; }
+    if dt >= slots || stored == 0 { return PREM_ZERO; }
+    if stored >= PREM_ZERO {
+        PREM_ZERO.wrapping_add((stored - PREM_ZERO).wrapping_mul(slots - dt) / slots)
+    } else {
+        PREM_ZERO.wrapping_sub((PREM_ZERO - stored).wrapping_mul(slots - dt) / slots)
+    }
+}
+
+// ================================================================ op 4 UpdateOracle
+// [mkt W, oracleAuth S]  data [4, newPrice u64, fundSign u8, fundE6 u64]
+fn handle_update_oracle(n: u64) -> u64 {
+    let p = parse_strict(n, 2);
+    if p != 0 { return p; }
+    if ix_len() < 18 { return E_IXDATA; }
+    if !signer(1) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    let c = check_owned_magic(0, MKT_SIZE, MAGIC_MARKET);
+    if c != 0 { return c; }
+    let m = dat(0);
+    if ld8(m, MK_STATUS) != STATUS_ACTIVE { return E_STATUS; }
+    if !key_eq(m.wrapping_add(MK_ORACLE_AUTH), key(1)) { return E_UNAUTH; }
+    let cur = slot();
+    let last = ld(m, MK_LAST_ORACLE);
+    if !(cur > last) { return E_SAME_SLOT; }
+    let x = ix_data();
+    let new_price = load_u64(x.wrapping_add(1));
+    let fund_sign = load_u8(x.wrapping_add(9)) as u64;
+    let fund_e6 = load_u64(x.wrapping_add(10));
+    if !(new_price > 0 && new_price <= MAX_PRICE) { return E_PARAMS; }
+    let old = ld(m, MK_MARK);
+    let diff = if new_price >= old { new_price - old } else { old - new_price };
+    let oi_l = ld(m, MK_OI_L);
+    let oi_s = ld(m, MK_OI_S);
+    let r_l = ld(m, MK_RAW_L);
+    let r_s = ld(m, MK_RAW_S);
+    let empty = oi_l == 0 && oi_s == 0 && r_l == 0 && r_s == 0;
+    if empty {
+        if !(fund_sign == 0 && fund_e6 == 0) { return E_ORACLE_CLAMP; }
+    } else {
+        let raw_mm = ld(m, MK_MAX_MOVE);
+        let eff_mm = if cur == last + 1 && raw_mm > 1 { raw_mm >> 1 } else { raw_mm };
+        let max_allowed = mul_div(old, eff_mm, BPS_DEN);
+        if !(diff <= max_allowed) { return E_ORACLE_CLAMP; }
+        let fcfg = ld(m, MK_FUND_CFG);
+        if fcfg == 0 {
+            if !(fund_sign == 0 && fund_e6 == 0) { return E_ORACLE_CLAMP; }
+        } else {
+            let max_fund_e6 = ((fcfg >> 32) & 0xFFFF) * 100;
+            let rem_budget = max_allowed - diff;
+            let dt = cur - last;
+            let dt_cap = if dt < SLOTS_PER_8H * 10 { dt } else { SLOTS_PER_8H * 10 };
+            let max_fd = if dt_cap == 0 || rem_budget == 0 { 0 } else { mul_div(old, max_fund_e6.wrapping_mul(dt_cap), POS_SCALE * SLOTS_PER_8H) };
+            let fund_cap = min64(max_fd, rem_budget); prove! { diff + fund_cap ≤ max_allowed };
+            if !(fund_sign <= 1 && fund_e6 <= fund_cap) { return E_ORACLE_CLAMP; }
+        }
+    }
+    let max_oi_cur = if oi_l > oi_s { oi_l } else { oi_s };
+    if max_oi_cur > 0 {
+        let cn = mul_div_ceil(max_oi_cur, new_price, POS_SCALE);
+        if !(cn <= MAX_MKT_NOTIONAL) { return E_OI_LIMIT; }
+    }
+    let mut net_long = false;
+    let mut net_delta: u64 = 0;
+    if new_price > old {
+        if fund_e6 == 0 { net_long = true; net_delta = diff; }
+        else if fund_sign != 0 { net_long = true; net_delta = diff.wrapping_add(fund_e6); }
+        else if diff >= fund_e6 { net_long = true; net_delta = diff - fund_e6; }
+        else { net_long = false; net_delta = fund_e6 - diff; }
+    } else if old > new_price {
+        if fund_e6 == 0 { net_long = false; net_delta = diff; }
+        else if fund_sign == 0 { net_long = false; net_delta = diff.wrapping_add(fund_e6); }
+        else if diff >= fund_e6 { net_long = false; net_delta = diff - fund_e6; }
+        else { net_long = true; net_delta = fund_e6 - diff; }
+    } else {
+        net_long = fund_sign != 0;
+        net_delta = fund_e6;
+    }
+    if net_delta > 0 { prove! { net_delta ≤ diff + fund_e6 };
+        let e = apply_side_pay(m, net_long, net_delta);
+        if e != 0 { return e; }
+    }
+    let cfg = ld(m, MK_FUND_CFG);
+    let prem = ld(m, MK_PREM);
+    st(m, MK_PREM, oracle_premium(empty, cfg, cur - last, prem));
+    st(m, MK_MARK, new_price);
+    st(m, MK_LAST_ORACLE, cur);
+    0
+}
+
+// ================================================================ op 5 InitPortfolio
+// [dex, pfl W, owner S]  data [5]
+fn handle_init_portfolio(n: u64) -> u64 {
+    let p = parse_strict(n, 3);
+    if p != 0 { return p; }
+    if !signer(2) { return E_SIG; }
+    let c = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c != 0 { return c; }
+    let c1 = check_fresh_account(1, PFL_SIZE);
+    if c1 != 0 { return c1; }
+    let f = dat(1);
+    zero_words(f, PFL_SIZE / 8);
+    store_u32(f, MAGIC_PORTFOLIO as u32);
+    memcpy(f.wrapping_add(PF_DEX), key(0), 32);
+    memcpy(f.wrapping_add(PF_OWNER), key(2), 32);
+    0
+}
+
+// ================================================================ op 6 DepositCollateral
+// [dex W, pfl W, owner S, ownerTok, mint, vaultPda, tokProg]  data [6, amount]
+fn handle_deposit_collateral(n: u64) -> u64 {
+    let p = parse_strict(n, 7);
+    if p != 0 { return p; }
+    if ix_len() < 9 { return E_IXDATA; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, PFL_SIZE, MAGIC_PORTFOLIO);
+    if c1 != 0 { return c1; }
+    let d = dat(0);
+    let f = dat(1);
+    if !key_eq(key(0), f.wrapping_add(PF_DEX)) { return E_DEX_MM; }
+    let cv = check_dex_vault_and_mint(d, 4, 5, 6);
+    if cv != 0 { return cv; }
+    if key_eq(key(3), key(5)) { return E_ALIAS; }
+    let amount = ixd64(1);
+    if amount == 0 { return E_PARAMS; }
+    let r = token::transfer_checked(hdr(3), hdr(4), hdr(5), hdr(2), hdr(6), amount, load_u8(d.wrapping_add(DX_DECIMALS)), 0);
+    if r != 0 { return r; }
+    inc(d, DX_VBAL, amount);
+    inc(d, DX_CAP, amount);
+    inc(f, PF_CAP, amount);
+    0
+}
+
+// ---- FreshCtx
+fn fresh_set(arr0: u64, n_arr: u64, ts: u64, tc: u64) {
+    store_u64(FR_N, n_arr);
+    store_u64(FR_ARR, arr0);
+    store_u64(FR_TS, ts);
+    store_u64(FR_TC, tc);
+}
+
+// ================================================================ op 7 WithdrawCollateral
+// [dex W, pfl W, owner S, destTok, mint, vaultPda, tokProg, (leg markets...)]  data [7, amount]
+fn handle_withdraw_collateral(n: u64) -> u64 {
+    let p = parse_strict(n, 7);
+    if p != 0 { return p; }
+    if ix_len() < 9 { return E_IXDATA; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, PFL_SIZE, MAGIC_PORTFOLIO);
+    if c1 != 0 { return c1; }
+    let d = dat(0);
+    let f = dat(1);
+    if !key_eq(key(0), f.wrapping_add(PF_DEX)) { return E_DEX_MM; }
+    if !key_eq(key(2), f.wrapping_add(PF_OWNER)) { return E_OWNER_MM; }
+    let cv = check_dex_vault_and_mint(d, 4, 5, 6);
+    if cv != 0 { return cv; }
+    if key_eq(key(3), key(5)) { return E_ALIAS; }
+    let amount = ixd64(1);
+    if amount == 0 { return E_PARAMS; }
+    let cur = slot();
+    let tc = n - 7;
+    fresh_set(0, 0, 7, tc);
+    let e = check_all_legs_fresh(f, cur, true);
+    if e != 0 { return e; }
+    let free_cap = ld(f, PF_CAP);
+    if free_cap < amount { return E_FUNDS; }
+    let rem = free_cap - amount; prove! { rem + amount ≡ free_cap };
+    let (tot, e2) = ck_add(rem, ld(f, PF_LOCKED));
+    if e2 != 0 { return e2; }
+    if tot < ld(f, PF_TOT_IM) { return E_MARGIN; }
+    st(f, PF_CAP, rem);
+    dec(d, DX_CAP, amount);
+    dec(d, DX_VBAL, amount);
+    vault_pay(0, 5, 4, 3, 6, amount)
+}
+
+// ================================================================ op 8/24 DepositInsurance/DepositBuffer
+// [dex W, mkt W, depositor S, srcTok W, mint, vaultPda W, tokProg]  data [op, amount]
+fn handle_deposit_bucket(n: u64, buffer: bool) -> u64 {
+    let p = parse_strict(n, 7);
+    if p != 0 { return p; }
+    if ix_len() < 9 { return E_IXDATA; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) || !writable(1) || !writable(3) || !writable(5) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, MKT_SIZE, MAGIC_MARKET);
+    if c1 != 0 { return c1; }
+    let d = dat(0);
+    let m = dat(1);
+    if !key_eq(key(0), m.wrapping_add(MK_DEX)) { return E_DEX_MM; }
+    let cv = check_dex_vault_and_mint(d, 4, 5, 6);
+    if cv != 0 { return cv; }
+    if key_eq(key(3), key(5)) { return E_ALIAS; }
+    let s = ld8(m, MK_STATUS);
+    if !(s == STATUS_ACTIVE || s == STATUS_WINDDOWN) { return E_STATUS; }
+    let amount = ixd64(1);
+    if amount == 0 { return E_PARAMS; }
+    let r = token::transfer_checked(hdr(3), hdr(4), hdr(5), hdr(2), hdr(6), amount, load_u8(d.wrapping_add(DX_DECIMALS)), 0);
+    if r != 0 { return r; }
+    if buffer {
+        inc(m, MK_BUFFER, amount);
+        inc(d, DX_BUF, amount);
+    } else {
+        inc(m, MK_INS, amount);
+        inc(d, DX_INS, amount);
+    }
+    inc(d, DX_VBAL, amount);
+    0
+}
+
+// ================================================================ op 9/25 WithdrawInsurance/WithdrawBuffer
+// [dex W, mkt W, auth S, destTok W, mint, vaultPda W, tokProg]  data [op, amount]
+fn handle_withdraw_bucket(n: u64, buffer: bool) -> u64 {
+    let p = parse_strict(n, 7);
+    if p != 0 { return p; }
+    if ix_len() < 9 { return E_IXDATA; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) || !writable(1) || !writable(3) || !writable(5) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, MKT_SIZE, MAGIC_MARKET);
+    if c1 != 0 { return c1; }
+    let d = dat(0);
+    let m = dat(1);
+    if !key_eq(key(0), m.wrapping_add(MK_DEX)) { return E_DEX_MM; }
+    let auth = if buffer { m.wrapping_add(MK_BUF_AUTH) } else { m.wrapping_add(MK_INS_AUTH) };
+    if is_zero_key(auth) { return E_UNAUTH; }
+    if !key_eq(key(2), auth) { return E_UNAUTH; }
+    let cv = check_dex_vault_and_mint(d, 4, 5, 6);
+    if cv != 0 { return cv; }
+    if key_eq(key(3), key(5)) { return E_ALIAS; }
+    let amount = ixd64(1);
+    if amount == 0 { return E_PARAMS; }
+    if buffer {
+        if amount > ld(m, MK_BUFFER) { return E_FUNDS; }
+        dec(m, MK_BUFFER, amount);
+        dec(d, DX_BUF, amount);
+    } else {
+        if amount > ld(m, MK_INS) { return E_FUNDS; }
+        dec(m, MK_INS, amount);
+        dec(d, DX_INS, amount);
+    }
+    dec(d, DX_VBAL, amount);
+    vault_pay(0, 5, 4, 3, 6, amount)
+}
+
+// checkDexMarketPortfolio (accounts 0, 1, 2)
+fn check_dmp() -> u64 {
+    if !writable(0) || !writable(1) || !writable(2) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, MKT_SIZE, MAGIC_MARKET);
+    if c1 != 0 { return c1; }
+    check_owned_magic(2, PFL_SIZE, MAGIC_PORTFOLIO)
+}
+
+// ================================================================ op 10 RefreshLeg
+// [dex W, mkt W, pfl W]  data [10 (, optFlag)]
+fn handle_refresh_leg(n: u64) -> u64 {
+    let p = parse_strict(n, 3);
+    if p != 0 { return p; }
+    let c = check_dmp();
+    if c != 0 { return c; }
+    let d = dat(0);
+    let m = dat(1);
+    let f = dat(2);
+    if !key_eq(m.wrapping_add(MK_DEX), key(0)) { return E_DEX_MM; }
+    if !key_eq(f.wrapping_add(PF_DEX), key(0)) { return E_DEX_MM; }
+    let s = ld8(m, MK_STATUS);
+    if !(s == STATUS_ACTIVE || s == STATUS_WINDDOWN) { return E_STATUS; }
+    let cur = slot();
+    let idx = find_leg(f, ld(m, MK_ID));
+    if !(idx < MAX_LEGS) { return E_LEG_NF; }
+    let lp = leg_ptr(f, idx);
+    if !key_eq(lp.wrapping_add(LG_MARKET), key(1)) { return E_MKT_MM; }
+    let opt = if ix_len() >= 2 { ixd8(1) } else { 0 };
+    if opt == 2 {
+        let side = ld8(lp, LG_SIDE);
+        let raw_b = ld(lp, LG_RAW);
+        if !(side != SIDE_FLAT && raw_b > 0) { return E_HEALTHY; }
+        let ks = if side == SIDE_LONG { ld(m, MK_K_L) } else { ld(m, MK_K_S) };
+        let ek = ld(lp, LG_ENTRY_K);
+        if !(ek > ks) { return E_HEALTHY; }
+        let loss = mul_div_ceil_sat(raw_b, ek - ks, POS_SCALE * K_SCALE);
+        let (a1, e1) = ck_add(ld(lp, LG_POS_PNL), ld(f, PF_CAP));
+        if e1 != 0 { return e1; }
+        let (at, e2) = ck_add(a1, ld(lp, LG_LOCKED));
+        if e2 != 0 { return e2; }
+        if !(loss > at) { return E_HEALTHY; }
+        st8(lp, LG_BANKRUPT, 1);
+        st(lp, LG_REFRESH, cur);
+    } else {
+        if opt != 0 { return E_PARAMS; }
+        let (_, e) = settle_and_refresh_leg(d, m, f, idx, cur, false);
+        if e != 0 { return e; }
+        free_leg_if_empty(f, idx);
+    }
+    0
+}
+
+// ================================================================ op 11 Trade
+// [dex W, mkt W, pflL W, ownerL S, pflS W, ownerS S (may duplicate 3), (markets...)]
+// data [11, mode u8, qty u64 (, execPrice u64)]
+fn handle_trade(n: u64) -> u64 {
+    if n < 6 { return E_KEYS; }
+    if !no_dups(5) { return E_ALIAS; }
+    if is_dup(5) && dup_target(5) != 3 { return E_ALIAS; }
+    if ix_len() < 10 { return E_IXDATA; }
+    if !signer(3) || !signer(5) { return E_SIG; }
+    if !writable(0) || !writable(1) || !writable(2) || !writable(4) { return E_ACCDATA; }
+    if key_eq(key(2), key(4)) { return E_ALIAS; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, MKT_SIZE, MAGIC_MARKET);
+    if c1 != 0 { return c1; }
+    let c2 = check_owned_magic(2, PFL_SIZE, MAGIC_PORTFOLIO);
+    if c2 != 0 { return c2; }
+    let c3 = check_owned_magic(4, PFL_SIZE, MAGIC_PORTFOLIO);
+    if c3 != 0 { return c3; }
+    let d = dat(0);
+    let m = dat(1);
+    let fl = dat(2);
+    let fs = dat(4);
+    if !key_eq(m.wrapping_add(MK_DEX), key(0)) { return E_DEX_MM; }
+    if !key_eq(fl.wrapping_add(PF_DEX), key(0)) { return E_DEX_MM; }
+    if !key_eq(fs.wrapping_add(PF_DEX), key(0)) { return E_DEX_MM; }
+    if !key_eq(fl.wrapping_add(PF_OWNER), key(3)) { return E_OWNER_MM; }
+    if !key_eq(fs.wrapping_add(PF_OWNER), key(5)) { return E_OWNER_MM; }
+    let mode = ixd8(1);
+    let qty = load_u64(ix_data().wrapping_add(2));
+    let px = if ix_len() >= 18 { load_u64(ix_data().wrapping_add(10)) } else { 0 };
+    if !(px <= MAX_PRICE) { return E_PARAMS; }
+    let tc = if n > 6 { n - 6 } else { 0 };
+    fresh_set(1, 1, 6, tc);
+    st(ARGS0, TA_MKT, key(1));
+    st(ARGS0, TA_MODE, mode);
+    st(ARGS0, TA_WIDE, 1);
+    st(ARGS0, TA_QTY, qty);
+    st(ARGS0, TA_PX, px);
+    if mode == 4 { trade_netted_core(d, m, fl, fs, ARGS0) } else { trade_core(d, m, fl, fs, ARGS0) }
+}
+
+// ================================================================ op 12 Liquidate
+// [dex W, mkt W, pfl W, liqTok, mint, vaultPda, tokProg (, liqPfl W, liqOwner S if mode 1), (markets...)]
+// data [12 (, mode u8 (, reqQty u64))]
+fn handle_liquidate(n: u64) -> u64 {
+    let p = parse_strict(n, 7);
+    if p != 0 { return p; }
+    let il = ix_len();
+    let mode = if il > 1 { ixd8(1) } else { 0 };
+    if !(mode <= 1) { return E_PARAMS; }
+    let req_qty = if il >= 10 { load_u64(ix_data().wrapping_add(2)) } else { 0 };
+    let c = check_dmp();
+    if c != 0 { return c; }
+    let d = dat(0);
+    let m = dat(1);
+    let f = dat(2);
+    if !key_eq(m.wrapping_add(MK_DEX), key(0)) { return E_DEX_MM; }
+    if !key_eq(f.wrapping_add(PF_DEX), key(0)) { return E_DEX_MM; }
+    let cv = check_dex_vault_and_mint(d, 4, 5, 6);
+    if cv != 0 { return cv; }
+    if key_eq(key(3), key(5)) { return E_ALIAS; }
+    if ld8(m, MK_STATUS) != STATUS_ACTIVE { return E_STATUS; }
+    let cur = slot();
+    let ef = check_oracle_fresh(m, cur);
+    if ef != 0 { return ef; }
+    let mid = ld(m, MK_ID);
+    let idx = find_leg(f, mid);
+    if !(idx < MAX_LEGS) { return E_LEG_NF; }
+    let lp = leg_ptr(f, idx);
+    if !key_eq(lp.wrapping_add(LG_MARKET), key(1)) { return E_MKT_MM; }
+    let side = ld8(lp, LG_SIDE);
+    let raw_b = ld(lp, LG_RAW);
+    if !(side != SIDE_FLAT && raw_b > 0) { return E_SIDE; }
+    if !(oi_side(m, side) > 0) { return E_ADL; }
+    let (shortfall, es) = settle_and_refresh_leg(d, m, f, idx, cur, mode == 0);
+    if es != 0 { return es; }
+    let free_cap = ld(f, PF_CAP);
+    let leg_lock = ld(lp, LG_LOCKED);
+    let leg_mm = ld(lp, LG_CMM);
+    let pos_pnl = ld(lp, LG_POS_PNL);
+    let raw_close = if shortfall > 0 || (free_cap == 0 && leg_lock == 0) || req_qty == 0 || req_qty >= raw_b { raw_b } else { req_qty }; prove! { raw_close ≤ raw_b };
+    let rem_raw = raw_b - raw_close; prove! { rem_raw + raw_close ≡ raw_b };
+    if mode == 1 {
+        if n < 9 { return E_KEYS; }
+        fresh_set(1, 1, 9, n - 9);
+    } else {
+        fresh_set(1, 1, 7, n - 7);
+    }
+    let e1 = check_all_legs_fresh(f, cur, false);
+    if e1 != 0 { return e1; }
+    let (avail, e2) = ck_add(free_cap, leg_lock);
+    if e2 != 0 { return e2; }
+    let (eq, e3) = ck_add(avail, pos_pnl);
+    if e3 != 0 { return e3; }
+    if !(shortfall > 0 || eq < leg_mm) { return E_HEALTHY; }
+    if !(mode == 1 || shortfall > 0) { return E_PARAMS; }
+    let mark = ld(m, MK_MARK);
+    let close_eff = side_eff_qty(m, side, raw_close);
+    let notional = mul_div_ceil(close_eff, mark, POS_SCALE);
+    let max_fee = mul_div(notional, ld(m, MK_LIQ_FEE), BPS_DEN);
+    let liq_fee = min64(max_fee, avail); prove! { liq_fee ≤ avail };
+    if rem_raw > 0 {
+        let min_mm = ld(m, MK_MIN_MM);
+        let ois = oi_side(m, side);
+        let raws = raw_side(m, side);
+        let rem_eff = eff_qty_ceil(rem_raw, ois, raws);
+        let rem_cap = leg_close_cap(rem_raw, ois, raws);
+        let rem_mm = margin_adl_floor(rem_eff, ois, raws, mark, ld(m, MK_MM), min_mm);
+        let post_avail = avail - liq_fee;
+        let (post_eq, e4) = ck_add(post_avail, pos_pnl);
+        if e4 != 0 { return e4; }
+        if !(rem_cap > 0 && rem_eff > 0 && post_avail > 0 && post_eq >= rem_mm && rem_mm >= min_mm) { return E_PARAMS; }
+    }
+    if liq_fee > 0 {
+        let fee_free = min64(liq_fee, free_cap);
+        let fee_lock = liq_fee - fee_free; prove! { (fee_free ≤ free_cap) × (fee_lock ≤ leg_lock) × (fee_free + fee_lock ≡ liq_fee) };
+        if fee_free > 0 { st(f, PF_CAP, free_cap - fee_free); }
+        if fee_lock > 0 {
+            st(lp, LG_LOCKED, leg_lock - fee_lock);
+            dec(f, PF_LOCKED, fee_lock);
+        }
+        dec(d, DX_CAP, liq_fee);
+        dec(d, DX_VBAL, liq_fee);
+        let r = vault_pay(0, 5, 4, 3, 6, liq_fee);
+        if r != 0 { return r; }
+    }
+    if mode == 1 {
+        if shortfall != 0 { return E_MARGIN; }
+        if n < 9 { return E_KEYS; }
+        if is_dup(7) || is_dup(8) { return E_ALIAS; }
+        if !signer(8) { return E_SIG; }
+        if !writable(7) { return E_ACCDATA; }
+        if key_eq(key(2), key(7)) { return E_ALIAS; }
+        let cl = check_owned_magic(7, PFL_SIZE, MAGIC_PORTFOLIO);
+        if cl != 0 { return cl; }
+        let l = dat(7);
+        if !key_eq(l.wrapping_add(PF_DEX), key(0)) { return E_DEX_MM; }
+        if !key_eq(l.wrapping_add(PF_OWNER), key(8)) { return E_OWNER_MM; }
+        if !(oi_side(m, side) > 0) { return E_ADL; }
+        let (liq_slot, e5) = find_or_alloc_leg(l, key(1), mid);
+        if e5 != 0 { return e5; }
+        let ls = ld8(leg_ptr(l, liq_slot), LG_SIDE);
+        if !(ls == SIDE_FLAT || ls == side) { return E_SIDE; }
+        let (_, e6) = settle_and_refresh_leg(d, m, l, liq_slot, cur, false);
+        if e6 != 0 { return e6; }
+        credit_leg_raw(m, l, liq_slot, side, raw_close, cur);
+        let e7 = require_portfolio_im(l, cur);
+        if e7 != 0 { return e7; }
+    } else {
+        if ld8(m, MK_STATUS) == STATUS_WINDDOWN {
+            let e8 = if side == SIDE_LONG {
+                close_single_leg_side(m, MK_OI_L, MK_RAW_L, MK_ADL_L, raw_close, true)
+            } else {
+                close_single_leg_side(m, MK_OI_S, MK_RAW_S, MK_ADL_S, raw_close, true)
+            };
+            if e8 != 0 { return e8; }
+        } else {
+            let oi_l = ld(m, MK_OI_L);
+            let oi_s = ld(m, MK_OI_S);
+            let r_l = ld(m, MK_RAW_L);
+            let r_s = ld(m, MK_RAW_S);
+            let min_oi = min64(oi_l, oi_s);
+            let ois = if side == SIDE_LONG { oi_l } else { oi_s };
+            let raws = if side == SIDE_LONG { r_l } else { r_s };
+            let eff_prop = proportional_oi_for_raw(raw_close, ois, raws);
+            let eff = min64(eff_prop, min_oi);
+            let sub_l = if side == SIDE_LONG { raw_close } else { 0 };
+            let sub_s = if side == SIDE_SHORT { raw_close } else { 0 };
+            if r_l < sub_l || r_s < sub_s { return E_OVERFLOW; }
+            let r_l2 = r_l - sub_l;
+            let r_s2 = r_s - sub_s;
+            let rem_oi = min_oi - eff; prove! { rem_oi + eff ≡ min_oi };
+            let same_rem = if side == SIDE_LONG { r_l2 } else { r_s2 };
+            let mut below = eff == min_oi && same_rem > 0;
+            if !below && eff < min_oi {
+                if r_l2 > 0 && derive_adl(rem_oi, r_l2) < ADL_MIN { below = true; }
+                if r_s2 > 0 && derive_adl(rem_oi, r_s2) < ADL_MIN { below = true; }
+            }
+            if below {
+                st8(m, MK_STATUS, STATUS_WINDDOWN);
+                let e9 = if side == SIDE_LONG {
+                    close_single_leg_side(m, MK_OI_L, MK_RAW_L, MK_ADL_L, raw_close, true)
+                } else {
+                    close_single_leg_side(m, MK_OI_S, MK_RAW_S, MK_ADL_S, raw_close, true)
+                };
+                if e9 != 0 { return e9; }
+            } else {
+                let oi_l2 = oi_l - eff;
+                let oi_s2 = oi_s - eff;
+                if !(oi_l2 <= r_l2 && oi_s2 <= r_s2) { return E_PARAMS; }
+                st(m, MK_OI_L, oi_l2);
+                st(m, MK_OI_S, oi_s2);
+                st(m, MK_RAW_L, r_l2);
+                st(m, MK_RAW_S, r_s2);
+                st(m, MK_ADL_L, derive_adl(oi_l2, r_l2));
+                st(m, MK_ADL_S, derive_adl(oi_s2, r_s2));
+            }
+        }
+    }
+    debit_leg_raw(m, f, idx, raw_close, cur);
+    free_leg_if_empty(f, idx);
+    0
+}
+
+// ================================================================ op 13 ClearDeadLeg
+// [dex W, mkt W, pfl W, (markets...)]  data [13]
+fn handle_clear_dead_leg(n: u64) -> u64 {
+    let p = parse_strict(n, 3);
+    if p != 0 { return p; }
+    let c = check_dmp();
+    if c != 0 { return c; }
+    let d = dat(0);
+    let m = dat(1);
+    let f = dat(2);
+    if !key_eq(m.wrapping_add(MK_DEX), key(0)) { return E_DEX_MM; }
+    if !key_eq(f.wrapping_add(PF_DEX), key(0)) { return E_DEX_MM; }
+    let s = ld8(m, MK_STATUS);
+    if !(s == STATUS_ACTIVE || s == STATUS_WINDDOWN) { return E_STATUS; }
+    let cur = slot();
+    let idx = find_leg(f, ld(m, MK_ID));
+    if !(idx < MAX_LEGS) { return E_LEG_NF; }
+    let lp = leg_ptr(f, idx);
+    if !key_eq(lp.wrapping_add(LG_MARKET), key(1)) { return E_MKT_MM; }
+    let side = ld8(lp, LG_SIDE);
+    let raw_b = ld(lp, LG_RAW);
+    if !(side != SIDE_FLAT && raw_b > 0) { return E_SIDE; }
+    let (sf, e0) = settle_and_refresh_leg(d, m, f, idx, cur, true);
+    if e0 != 0 { return e0; }
+    if sf > 0 {
+        fresh_set(1, 1, 3, n - 3);
+        let e1 = check_all_legs_fresh(f, cur, false);
+        if e1 != 0 { return e1; }
+    }
+    let wd = s == STATUS_WINDDOWN;
+    let e2 = if side == SIDE_LONG {
+        close_single_leg_side(m, MK_OI_L, MK_RAW_L, MK_ADL_L, raw_b, wd)
+    } else {
+        close_single_leg_side(m, MK_OI_S, MK_RAW_S, MK_ADL_S, raw_b, wd)
+    };
+    if e2 != 0 { return e2; }
+    st8(lp, LG_SIDE, SIDE_FLAT);
+    st(lp, LG_RAW, 0);
+    dec(m, MK_ACTIVE_LEGS, 1);
+    sync_leg_margins(m, f, idx, cur);
+    free_leg_if_empty(f, idx);
+    0
+}
+
+// ================================================================ op 14 StartWindDown
+// [mkt W]  data [14]
+fn handle_start_wind_down(n: u64) -> u64 {
+    let p = parse_strict(n, 1);
+    if p != 0 { return p; }
+    if !writable(0) { return E_ACCDATA; }
+    if !key_eq(owner(0), prog_key()) { return E_OWNER; }
+    if dlen(0) != MKT_SIZE { return E_ACCDATA; }
+    let m = dat(0);
+    if (load_u32(m) as u64) != MAGIC_MARKET { return E_MAGIC; }
+    if ld8(m, MK_STATUS) != STATUS_ACTIVE { return E_STATUS; }
+    let cur = slot();
+    let last = ld(m, MK_LAST_ORACLE);
+    let age = if cur >= last { cur - last } else { 0 };
+    if !(age > ld(m, MK_MAX_STALE)) { return E_ORACLE_NOT_STALE; }
+    st8(m, MK_STATUS, STATUS_WINDDOWN);
+    0
+}
+
+// ================================================================ op 16 ResolveMarket
+// [dex W, mkt W]  data [16]
+fn handle_resolve_market(n: u64) -> u64 {
+    let p = parse_strict(n, 2);
+    if p != 0 { return p; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, MKT_SIZE, MAGIC_MARKET);
+    if c1 != 0 { return c1; }
+    let d = dat(0);
+    let m = dat(1);
+    if !key_eq(m.wrapping_add(MK_DEX), key(0)) { return E_DEX_MM; }
+    if ld8(m, MK_STATUS) != STATUS_WINDDOWN { return E_STATUS; }
+    if !(ld(m, MK_OI_L) == 0 && ld(m, MK_OI_S) == 0 && ld(m, MK_RAW_L) == 0 && ld(m, MK_RAW_S) == 0 && ld(m, MK_ACTIVE_LEGS) == 0) {
+        return E_NONZERO_OI;
+    }
+    let r_pool = ld(m, MK_RPOOL);
+    let tot = ld(m, MK_TOT_PNL);
+    st(m, MK_RES_NUM, min64(r_pool, tot));
+    st(m, MK_RES_DEN, tot);
+    st8(m, MK_STATUS, STATUS_RESOLVED);
+    st(m, MK_FRONTED, 0);
+    sweep_resolved_dust(d, m);
+    0
+}
+
+// ================================================================ op 17 ClaimResolved
+// [dex W, mkt W, pfl W]  data [17]
+fn handle_claim_resolved(n: u64) -> u64 {
+    let p = parse_strict(n, 3);
+    if p != 0 { return p; }
+    let c = check_dmp();
+    if c != 0 { return c; }
+    let d = dat(0);
+    let m = dat(1);
+    let f = dat(2);
+    if !key_eq(m.wrapping_add(MK_DEX), key(0)) { return E_DEX_MM; }
+    if !key_eq(f.wrapping_add(PF_DEX), key(0)) { return E_DEX_MM; }
+    if ld8(m, MK_STATUS) != STATUS_RESOLVED { return E_STATUS; }
+    let idx = find_leg(f, ld(m, MK_ID));
+    if !(idx < MAX_LEGS) { return E_LEG_NF; }
+    let lp = leg_ptr(f, idx);
+    if !key_eq(lp.wrapping_add(LG_MARKET), key(1)) { return E_MKT_MM; }
+    if !(ld8(lp, LG_SIDE) == SIDE_FLAT && ld(lp, LG_RAW) == 0) { return E_NONZERO_OI; }
+    let pos_pnl = ld(lp, LG_POS_PNL);
+    let num = ld(m, MK_RES_NUM);
+    let den = ld(m, MK_RES_DEN);
+    let pay = if den == 0 || pos_pnl == 0 { 0 } else { mul_div(pos_pnl, num, den) }; prove! { (pay * den ≤ pos_pnl * num) × (num ≤ den → pay ≤ pos_pnl) };
+    if pay > 0 {
+        dec(m, MK_RPOOL, pay);
+        dec(d, DX_RES, pay);
+        inc(f, PF_CAP, pay);
+        inc(d, DX_CAP, pay);
+    }
+    if pos_pnl > 0 { dec(m, MK_TOT_PNL, pos_pnl); }
+    st(lp, LG_POS_PNL, 0);
+    free_leg_if_empty(f, idx);
+    sweep_resolved_dust(d, m);
+    0
+}
+
+// ================================================================ op 19 CloseAccount
+// [acc W, authority S, dest W (may duplicate 1)]  data [19]
+fn handle_close_account(n: u64) -> u64 {
+    if n < 3 { return E_KEYS; }
+    if !no_dups(2) { return E_ALIAS; }
+    if is_dup(2) && dup_target(2) != 1 { return E_ALIAS; }
+    if !signer(1) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(2) { return E_ACCDATA; }
+    if key_eq(key(0), key(2)) { return E_ALIAS; }
+    if !key_eq(owner(0), prog_key()) { return E_OWNER; }
+    let len = dlen(0);
+    if !(len == PFL_SIZE || len == MKT_SIZE) { return E_ACCDATA; }
+    let a = dat(0);
+    let magic = load_u32(a) as u64;
+    let mut words: u64 = 0;
+    if magic == MAGIC_PORTFOLIO {
+        if len != PFL_SIZE { return E_ACCDATA; }
+        if !key_eq(a.wrapping_add(PF_OWNER), key(1)) { return E_OWNER_MM; }
+        if !(ld(a, PF_CAP) == 0 && ld(a, PF_LOCKED) == 0 && ld(a, PF_TOT_MM) == 0 && ld(a, PF_TOT_IM) == 0) { return E_NONZERO; }
+        let e = check_all_legs_flat(a);
+        if e != 0 { return e; }
+        words = PFL_SIZE / 8;
+    } else if magic == MAGIC_MARKET {
+        if len != MKT_SIZE { return E_ACCDATA; }
+        if ld8(a, MK_STATUS) != STATUS_RESOLVED { return E_STATUS; }
+        if !(ld(a, MK_OI_L) == 0 && ld(a, MK_OI_S) == 0 && ld(a, MK_RAW_L) == 0 && ld(a, MK_RAW_S) == 0
+            && ld(a, MK_INS) == 0 && ld(a, MK_FRONTED) == 0 && ld(a, MK_BUFFER) == 0
+            && ld(a, MK_RPOOL) == 0 && ld(a, MK_REWARD) == 0 && ld(a, MK_ACTIVE_LEGS) == 0 && ld(a, MK_TOT_PNL) == 0) {
+            return E_NONZERO;
+        }
+        words = MKT_SIZE / 8;
+    } else {
+        return E_MAGIC;
+    }
+    zero_words(a, words);
+    store_u32(a, MAGIC_CLOSED as u32);
+    let al = lam(0);
+    let (sum, e2) = ck_add(lam(2), al);
+    if e2 != 0 { return e2; }
+    set_lam(2, sum);
+    set_lam(0, 0);
+    0
+}
+
+// ================================================================ op 21 ClaimReward
+// [dex W, mkt W, rewAuth S, mint, vaultPda W, destTok W, tokProg]  data [21, amount (0 = all)]
+fn handle_claim_reward(n: u64) -> u64 {
+    let p = parse_strict(n, 7);
+    if p != 0 { return p; }
+    if ix_len() < 9 { return E_IXDATA; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) || !writable(1) || !writable(4) || !writable(5) { return E_ACCDATA; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, MKT_SIZE, MAGIC_MARKET);
+    if c1 != 0 { return c1; }
+    let d = dat(0);
+    let m = dat(1);
+    if !key_eq(key(0), m.wrapping_add(MK_DEX)) { return E_DEX_MM; }
+    let cv = check_dex_vault_and_mint(d, 3, 4, 6);
+    if cv != 0 { return cv; }
+    if key_eq(key(5), d.wrapping_add(DX_VAULT_PDA)) { return E_ALIAS; }
+    if is_zero_key(m.wrapping_add(MK_REW_RCPT)) { return E_UNAUTH; }
+    if !key_eq(key(2), m.wrapping_add(MK_REW_RCPT)) { return E_UNAUTH; }
+    let req = ixd64(1);
+    let avail = ld(m, MK_REWARD);
+    let amt = if req == 0 { avail } else { req };
+    if !(amt > 0 && amt <= avail) { return E_PARAMS; } prove! { (0 < amt) × (amt ≤ avail) };
+    dec(m, MK_REWARD, amt);
+    dec(d, DX_REW, amt);
+    dec(d, DX_VBAL, amt);
+    vault_pay(0, 4, 3, 5, 6, amt)
+}
+
+// ================================================================ op 22 SetPortfolioMatcher
+// [pfl W, owner S (, matcherCtx)]  data [22]
+fn handle_set_portfolio_matcher(n: u64) -> u64 {
+    let p = parse_strict(n, 2);
+    if p != 0 { return p; }
+    if !signer(1) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    let c = check_owned_magic(0, PFL_SIZE, MAGIC_PORTFOLIO);
+    if c != 0 { return c; }
+    let f = dat(0);
+    if !key_eq(f.wrapping_add(PF_OWNER), key(1)) { return E_OWNER_MM; }
+    if n >= 3 {
+        if is_dup(2) { return E_ALIAS; }
+        memcpy(f.wrapping_add(PF_MATCHER), key(2), 32);
+    } else {
+        zero_words(f.wrapping_add(PF_MATCHER), 4);
+    }
+    0
+}
+
+// ================================================================ op 23 TradeWithMatcher
+// [dex W, takerPfl W, takerOwner S, lpPfl W, matcherProg X, matcherCtx W, mkt_0..mkt_{k-1} W (, extraAcc)]
+// data [23, k, (mode u8, takerIsLong u8, maxQty u64, limitPrice u64) x k]
+const REQ: u64 = 0x3_0000_1200;
+fn handle_trade_with_matcher(n: u64) -> u64 {
+    let il = ix_len();
+    if !(n >= 7 && il >= 20) { return E_IXDATA; }
+    let k = ixd8(1);
+    if !(k >= 1 && k <= MAX_LEGS) { return E_PARAMS; }
+    if !(n >= 6 + k) { return E_KEYS; }
+    if !(il >= 2 + k * 18) { return E_IXDATA; }
+    if !no_dups(6) { return E_ALIAS; }
+    if !signer(2) { return E_SIG; }
+    if !writable(0) || !writable(1) || !writable(3) || !writable(5) { return E_ACCDATA; }
+    if key_eq(key(1), key(3)) { return E_ALIAS; }
+    let c0 = check_owned_magic(0, DEX_SIZE, MAGIC_DEX);
+    if c0 != 0 { return c0; }
+    let c1 = check_owned_magic(1, PFL_SIZE, MAGIC_PORTFOLIO);
+    if c1 != 0 { return c1; }
+    let c3 = check_owned_magic(3, PFL_SIZE, MAGIC_PORTFOLIO);
+    if c3 != 0 { return c3; }
+    let d = dat(0);
+    let taker = dat(1);
+    let lpf = dat(3);
+    if !key_eq(taker.wrapping_add(PF_DEX), key(0)) { return E_DEX_MM; }
+    if !key_eq(lpf.wrapping_add(PF_DEX), key(0)) { return E_DEX_MM; }
+    if !key_eq(taker.wrapping_add(PF_OWNER), key(2)) { return E_OWNER_MM; }
+    if is_zero_key(lpf.wrapping_add(PF_MATCHER)) { return E_MATCHER; }
+    if !key_eq(lpf.wrapping_add(PF_MATCHER), key(5)) { return E_MATCHER; }
+    if load_u8(hdr(4).wrapping_add(ACC_EXECUTABLE)) == 0 { return E_MATCHER; }
+    if key_eq(key(4), prog_key()) { return E_MATCHER; }
+    if !key_eq(owner(5), key(4)) { return E_MATCHER; }
+    if !(dlen(5) >= 16 + k * 16) { return E_MATCHER; }
+    let mc = dat(5);
+    let req_seq = ld(mc, 8).wrapping_add(1);
+    let cur = slot();
+    let x = ix_data();
+    store_u8(REQ, 2);
+    store_u8(REQ + 1, k as u8);
+    st(REQ, 8, ld(lpf, PF_CAP));
+    st(REQ, 16, cur);
+    st(REQ, 24, req_seq);
+    let mut i: u64 = 0;
+    while i < k {
+        let mi = 6 + i;
+        if is_dup(mi) { return E_ALIAS; }
+        if !writable(mi) { return E_ACCDATA; }
+        let cm = check_owned_magic(mi, MKT_SIZE, MAGIC_MARKET);
+        if cm != 0 { return cm; }
+        let m = dat(mi);
+        if !key_eq(m.wrapping_add(MK_DEX), key(0)) { return E_DEX_MM; }
+        let mid = ld(m, MK_ID);
+        let mut j: u64 = 0;
+        while j < i {
+            if ld(dat(load_u64(FR_ARR + 8 * j)), MK_ID) == mid { return E_ALIAS; }
+            j += 1;
+        }
+        store_u64(FR_ARR + 8 * i, mi);
+        let io = 2 + i * 18;
+        let mode = load_u8(x + io) as u64;
+        let tlong = load_u8(x + io + 1) as u64;
+        let max_qty = load_u64(x + io + 2);
+        let limit = load_u64(x + io + 10);
+        if !((mode == 0 || mode == 1 || mode == 4) && max_qty > 0) { return E_PARAMS; }
+        let r = REQ + 32 + i * 48;
+        let adl_active = ld(m, MK_ADL_L) < ADL_ONE || ld(m, MK_ADL_S) < ADL_ONE;
+        let s = ld8(m, MK_STATUS);
+        let last = ld(m, MK_LAST_ORACLE);
+        let stale_wd = s != STATUS_ACTIVE || (cur >= last && cur - last > ld(m, MK_MAX_STALE));
+        let flags = (if stale_wd { 1 } else { 0 }) | (if adl_active { 2 } else { 0 }) | (if last == cur { 4 } else { 0 });
+        zero_words(r, 1);
+        store_u8(r, mode as u8);
+        store_u8(r.wrapping_add(1), tlong as u8);
+        store_u8(r.wrapping_add(2), flags as u8);
+        st(r, 8, mid);
+        st(r, 16, max_qty);
+        st(r, 24, limit);
+        st(r, 32, ld(m, MK_MARK));
+        st(r, 40, ld(m, MK_IM).wrapping_sub(ld(m, MK_MM)));
+        i += 1;
+    }
+    let req_len = 32 + k * 48;
+    let after = 6 + k;
+    memcpy(CPI_DATA, REQ, req_len);
+    cpi_meta(0, key(5), true, false);
+    cpi_info(0, hdr(5));
+    let mut n_infos: u64 = 1;
+    if n >= 7 + k {
+        if is_dup(after) { return E_ALIAS; }
+        cpi_meta(1, key(after), false, false);
+        cpi_info(1, hdr(after));
+        cpi_meta(2, key(3), false, false);
+        cpi_info(2, hdr(3));
+        n_infos = 3;
+    }
+    let rc = cpi_call(key(4), n_infos, req_len, n_infos, 0);
+    if rc != 0 { return rc; }
+    if !((load_u32(mc) as u64) == MAGIC_MRET && load_u32(mc.wrapping_add(4)) == 0 && ld(mc, 8) == req_seq) { return E_MATCHER; }
+    let tc = if n > 6 + k { n - (6 + k) } else { 0 };
+    store_u64(FR_N, k);
+    store_u64(FR_TS, after);
+    store_u64(FR_TC, tc);
+    let mut q: u64 = 0;
+    while q < k {
+        let mi = load_u64(FR_ARR + 8 * q);
+        let io = 2 + q * 18;
+        let mode = load_u8(x + io) as u64;
+        let tlong = load_u8(x + io + 1) as u64;
+        let max_qty = load_u64(x + io + 2);
+        let limit = load_u64(x + io + 10);
+        let buying = (mode != 1 && tlong != 0) || (mode == 1 && tlong == 0);
+        let lr = mc + 16 + q * 16;
+        let px = ld(lr, 0);
+        let fill = ld(lr, 8);
+        if !(px > 0 && px <= MAX_PRICE && fill > 0 && fill <= max_qty) { return E_MATCHER; }
+        if limit != 0 {
+            if buying {
+                if !(px <= limit) { return E_EXEC_CLAMP; }
+            } else {
+                if !(px >= limit) { return E_EXEC_CLAMP; }
+            }
+        }
+        let fl = if tlong != 0 { taker } else { lpf };
+        let fs = if tlong != 0 { lpf } else { taker };
+        st(ARGS0, TA_MKT, key(mi));
+        st(ARGS0, TA_MODE, mode);
+        st(ARGS0, TA_WIDE, if limit != 0 { 1 } else { 0 });
+        st(ARGS0, TA_QTY, fill);
+        st(ARGS0, TA_PX, px);
+        let e = if mode == 4 { trade_netted_core(d, dat(mi), fl, fs, ARGS0) } else { trade_core(d, dat(mi), fl, fs, ARGS0) };
+        if e != 0 { return e; }
+        q += 1;
+    }
+    0
+}
+
+// entrypoint
+pub fn entrypoint(input: u64) -> u64 {
+    store_u64(INPUT_AT, input);
+    let n = load_accounts(input);
+    if n > MAX_ACC { return E_KEYS; }
+    if ix_len() < 1 { return E_IXDATA; }
+    let op = ixd8(0);
+    if op == 0 { return handle_init_dex(n); }
+    if op == 2 { return handle_create_market(n); }
+    if op == 4 { return handle_update_oracle(n); }
+    if op == 5 { return handle_init_portfolio(n); }
+    if op == 6 { return handle_deposit_collateral(n); }
+    if op == 7 { return handle_withdraw_collateral(n); }
+    if op == 8 { return handle_deposit_bucket(n, false); }
+    if op == 9 { return handle_withdraw_bucket(n, false); }
+    if op == 10 { return handle_refresh_leg(n); }
+    if op == 11 { return handle_trade(n); }
+    if op == 12 { return handle_liquidate(n); }
+    if op == 13 { return handle_clear_dead_leg(n); }
+    if op == 14 { return handle_start_wind_down(n); }
+    if op == 16 { return handle_resolve_market(n); }
+    if op == 17 { return handle_claim_resolved(n); }
+    if op == 19 { return handle_close_account(n); }
+    if op == 21 { return handle_claim_reward(n); }
+    if op == 22 { return handle_set_portfolio_matcher(n); }
+    if op == 23 { return handle_trade_with_matcher(n); }
+    if op == 24 { return handle_deposit_bucket(n, true); }
+    if op == 25 { return handle_withdraw_bucket(n, true); }
+    E_INSTR
+}

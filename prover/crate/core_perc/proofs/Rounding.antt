@@ -1,0 +1,36 @@
+-- Facts for core's rounding, saturation and proportions. No axioms.
+
+from Prim.Native.Nat use min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use
+    div-add-mod', div-le_of_le-mul, div-mul-le_self, le-div_iff_mul-le, le_trans, lt-div-mul-add, mod-lt,
+    mul-le-mul_left, mul-le-mul_right, mul_comm
+from std.Path use ap, ◌≡◌
+
+-- ⌈n / d⌉, as the code computes it: the quotient, and one more if there is a remainder.
+pub ceil-exact : (n d : ℕ) → n % d ≡ 0 → n ≤ n / d * d
+ceil-exact n d none = omega (div-add-mod' n d, none)
+
+pub ceil-covers : (n d : ℕ) → 0 < d → n ≤ (n / d + 1) * d
+ceil-covers n d pos = omega (lt-div-mul-add {a = n} pos)
+
+pub ceil-tight : (n d : ℕ) → 0 < n % d → (n / d + 1) * d < n + d
+ceil-tight n d some = omega (div-add-mod' n d, some)
+
+-- The high word of a product tells whether the quotient fits 64 bits.
+pub high-large : (n d high : ℕ) → high ≡ n / 18446744073709551616 → d ≤ high → d * 18446744073709551616 ≤ n
+high-large n d high is large = omega
+
+pub high-small : (n d high : ℕ) → high ≡ n / 18446744073709551616 → high < d → n < d * 18446744073709551616
+high-small n d high is small = omega
+
+-- A quantity's part is at most the quantity.
+pub floor-part : (raw oi all : ℕ) → oi ≤ all → raw * oi / all ≤ raw
+floor-part raw oi all h =
+  div-le_of_le-mul all (le_trans (mul-le-mul_left raw h) (omega (mul_comm raw all)))
+
+pub ceil-part : (raw oi all result : ℕ) → oi ≤ all → result * all < raw * oi + all → result ≤ raw
+ceil-part raw oi all result h tight = grind (mul-le-mul_left raw h, tight, mul-le-mul_right)
+
+-- Growing by raws / ois ≥ 1 and rounding down never shrinks.
+pub at-least : (qty raws ois : ℕ) → 0 < ois → ois ≤ raws → qty ≤ qty * raws / ois
+at-least qty raws ois pos h = (le-div_iff_mul-le pos).1 (mul-le-mul_left qty h)

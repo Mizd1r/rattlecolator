@@ -1,0 +1,71 @@
+// ---------------------------------------------------------------------------
+// Program input parsing (Agave ABI v1): one pass over the accounts, headers kept in a table.
+//
+// Needs lib/cpi.rt next to it as `cpi` (uses ACC_* and entry_after). The table lives on the heap
+// after the cpi area (first 1400 bytes): TBL (16 pointers), DUPS (16 flags), IXLEN_AT.
+//
+// Same semantics as LeanSVM.Input: a duplicate account (first byte not 0xff) gets the header
+// of the account it repeats and a flag in DUPS; requireNonDup = !is_dup(i).
+// ---------------------------------------------------------------------------
+
+use sol::*;
+
+use super::cpi::*;
+
+pub const TBL: u64 = 0x3_0000_0800;
+pub const DUPS: u64 = 0x3_0000_0900;
+pub const IXLEN_AT: u64 = 0x3_0000_0980;
+// 32 entries of 8 bytes: TBL 0x800..0x900, DUPS 0x900..0x920 (Vault op 9: 11 + up to 8 markets)
+pub const MAX_ACC: u64 = 32;
+
+pub fn load_accounts(input: u64) -> u64 {
+    let n = load_u64(input);
+    let mut at = input + 8;
+    let mut i: u64 = 0;
+    while i < n {
+        let d = load_u8(at);
+        if i < MAX_ACC {
+            if d != 0xff {
+                store_u64(TBL + 8 * i, load_u64(TBL + 8 * (d as u64)));
+                store_u8(DUPS + i, 1);
+            } else {
+                store_u64(TBL + 8 * i, at);
+                store_u8(DUPS + i, 0);
+            }
+        }
+        // entry_after reads the data length from bytes 4..8 of the header: write it there (like accounts_ok)
+        if d == 0xff { store_u32(at + ACC_ORIGINAL_LEN, load_u64(at + ACC_DATA_LEN) as u32); }
+        at = entry_after(at);
+        i += 1;
+    }
+    store_u64(IXLEN_AT, at);
+    n
+}
+
+pub fn hdr(i: u64) -> u64 { load_u64(TBL.wrapping_add(i.wrapping_mul(8))) }
+pub fn key(i: u64) -> u64 { hdr(i).wrapping_add(ACC_KEY) }
+pub fn owner(i: u64) -> u64 { hdr(i).wrapping_add(ACC_OWNER) }
+pub fn dlen(i: u64) -> u64 { load_u64(hdr(i).wrapping_add(ACC_DATA_LEN)) }
+pub fn dat(i: u64) -> u64 { hdr(i).wrapping_add(ACC_DATA) }
+pub fn lam(i: u64) -> u64 { load_u64(hdr(i).wrapping_add(ACC_LAMPORTS)) }
+pub fn set_lam(i: u64, v: u64) { store_u64(hdr(i).wrapping_add(ACC_LAMPORTS), v); }
+pub fn signer(i: u64) -> bool { load_u8(hdr(i).wrapping_add(ACC_IS_SIGNER)) != 0 }
+pub fn writable(i: u64) -> bool { load_u8(hdr(i).wrapping_add(ACC_IS_WRITABLE)) != 0 }
+pub fn is_dup(i: u64) -> bool { load_u8(DUPS.wrapping_add(i)) != 0 }
+pub fn ix_len() -> u64 { load_u64(load_u64(IXLEN_AT)) }
+pub fn ix_data() -> u64 { load_u64(IXLEN_AT).wrapping_add(8) }
+pub fn prog_key() -> u64 { ix_data().wrapping_add(ix_len()) }
+pub fn ixd8(off: u64) -> u64 { load_u8(ix_data().wrapping_add(off)) as u64 }
+pub fn ixd64(off: u64) -> u64 { load_u64(ix_data().wrapping_add(off)) }
+/// u32 at offset 0 of the account data (magic)
+pub fn magic_of(i: u64) -> u32 { load_u32(dat(i)) }
+
+/// parseStrictK: the first k accounts are not duplicates (the first one in order gives the error)
+pub fn no_dups(k: u64) -> bool {
+    let mut i: u64 = 0;
+    while i < k {
+        if is_dup(i) { return false; }
+        i += 1;
+    }
+    true
+}

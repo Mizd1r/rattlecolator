@@ -1,0 +1,37 @@
+2026-12-22T17:35:41Z
+rattle sha256: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
+annotated/ = programs/ + contracts
+rattlec: wrote ../out/ins.so (4014 instructions, 44192 bytes)
+ins   2FwTHJz15NrNL5nWzK5m8YoUtpTyxqJyMDWV4wiEdhyh
+  built:       44a8775c9b5f31bb0d73967039845dd6b03511c30c67b66aa220cf611c1dbfc7
+  on mainnet:  44a8775c9b5f31bb0d73967039845dd6b03511c30c67b66aa220cf611c1dbfc7
+  MATCH
+rattlec: wrote ../out/core.so (15049 instructions, 149896 bytes)
+core  8HB9vGNy1Fe24CVDQvD8uxwGz2doPdEypVAfDcGzK8tN
+  built:       a494e5e8604dff71b9c7c5a23579242c20c96534572ac4557659c24954d1a6e0
+  on mainnet:  a494e5e8604dff71b9c7c5a23579242c20c96534572ac4557659c24954d1a6e0
+  MATCH
+crate/ is ready, lines edited: 173, diff in out/crate.diff
+Extracting Bazel installation...
+Starting local Bazel server (9.3.1) and connecting to it...
+INFO: Invocation ID: be532f97-de40-4a49-a495-8717ebbf2d5c
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: 8 targets (8 packages loaded, 6 targets configured)
+Analyzing: 8 targets (8 packages loaded, 6 targets configured)
+
+INFO: Analyzed 8 targets (177 packages loaded, 8330 targets configured).
+[51 / 97] Checking the contracts of @rattle//library/core:core; 5s disk-cache, processwrapper-sandbox ... (3 actions running)
+[65 / 97] Checking the theorem of @rattle//library/core:core; 7s disk-cache, processwrapper-sandbox ... (6 actions, 5 running)
+[75 / 97] Checking the theorem of @rattle//library/core:core; 45s disk-cache, processwrapper-sandbox ... (4 actions, 1 running)
+[89 / 97] Checking the theorem of @rattle//library/core:core; 76s disk-cache, processwrapper-sandbox ... (3 actions, 1 running)
+[89 / 97] Checking the theorem of @rattle//library/core:core; 106s disk-cache, processwrapper-sandbox ... (3 actions, 1 running)
+[92 / 97] Checking the theorem of @rattle//library/std:std; 38s disk-cache, processwrapper-sandbox
+[92 / 97] Checking the theorem of @rattle//library/std:std; 68s disk-cache, processwrapper-sandbox
+[93 / 97] Checking the typing of @rattle//library/std:std; 1s disk-cache, processwrapper-sandbox ... (2 actions running)
+INFO: Found 8 targets...
+INFO: Elapsed time: 279.130s, Critical Path: 252.01s
+INFO: 97 processes: 12 internal, 85 processwrapper-sandbox.
+INFO: Build completed successfully, 97 total actions
+THE PROVER ACCEPTED EVERY TARGET

@@ -1,0 +1,7 @@
+//! Reaches every instruction of both programs, so that the verdict covers them. It isn't meant to be run.
+
+#[unconfined]
+fn main() {
+    let _ = ins::entrypoint(0);
+    let _ = core_perc::entrypoint(0);
+}

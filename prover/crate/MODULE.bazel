@@ -1,0 +1,3 @@
+"""The insurance program's arithmetic, for Rattle's prover. ../prove.sh gives the path of Rattle's checkout."""
+
+bazel_dep(name = "rattle")

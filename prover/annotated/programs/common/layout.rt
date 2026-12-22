@@ -1,0 +1,260 @@
+// ---------------------------------------------------------------------------
+// Shared Percolator account layout for the rattlec programs.
+//
+// Source of truth: percolator-lean `Percolator/Layout.lean` (svm_struct Dex, Market,
+// PortfolioHeader, Leg) and `Percolator/InsuranceModule.lean` (InsPoolOff, InsRecOff).
+// Every struct below is #[repr(C)] and gives exactly the Lean offsets (bytes unchanged):
+// Lean's reserved holes are written as explicit `reserved*` / `pad*` fields.
+// Sizes: Dex 136, Market 464, PortfolioHeader 144, Leg 104, Portfolio 976, InsPool 168,
+// InsReceipt 136. Offsets are checked by tests/layout (LiteSVM) and toly's fixtures byte for byte.
+// ---------------------------------------------------------------------------
+
+use sol::*;
+
+// ---- built-in Solana errors (ProgramError = n << 32), LeanSVM.Err
+pub const E_INVALID_ARGUMENT: u64 = 0x2_0000_0000;
+pub const E_IXDATA: u64 = 0x3_0000_0000; // InvalidInstructionData
+pub const E_ACCDATA: u64 = 0x4_0000_0000; // InvalidAccountData
+pub const E_INCORRECT_PROGRAM: u64 = 0x7_0000_0000; // IncorrectProgramId
+pub const E_SIG: u64 = 0x8_0000_0000; // MissingRequiredSignature
+pub const E_INITED: u64 = 0x9_0000_0000; // AccountAlreadyInitialized
+pub const E_KEYS: u64 = 0xb_0000_0000; // NotEnoughAccountKeys
+pub const E_OWNER: u64 = 0x12_0000_0000; // IllegalOwner
+pub const E_OVERFLOW: u64 = 0x18_0000_0000; // ArithmeticOverflow
+
+// ---- PErr (Percolator/Layout.lean)
+pub const E_MAGIC: u64 = 100;
+pub const E_STATUS: u64 = 101;
+pub const E_UNAUTH: u64 = 102;
+pub const E_PARAMS: u64 = 103;
+pub const E_MARGIN: u64 = 107;
+pub const E_FUNDS: u64 = 108;
+pub const E_ALIAS: u64 = 109;
+pub const E_MARKETMM: u64 = 110;
+pub const E_OWNERMM: u64 = 111;
+pub const E_CORE_MINTMM: u64 = 112; // PErr.mintMismatch (Core)
+pub const E_CORE_VAULTMM: u64 = 113; // PErr.vaultMismatch (Core)
+pub const E_NONZERO: u64 = 119;
+pub const E_TOKPROG: u64 = 120;
+pub const E_STALE_LEG: u64 = 122;
+pub const E_INSTR: u64 = 123;
+pub const E_CORE_DEXMM: u64 = 127; // PErr.dexMismatch (Core)
+
+// ---- magics and constants (Layout.lean)
+pub const MAGIC_DEX: u32 = 0x58454450; // "PDEX"
+pub const MAGIC_MARKET: u32 = 0x50544B4D; // "MKTP"
+pub const MAGIC_PORTFOLIO: u32 = 0x4F4C4650; // "PFLO"
+pub const MAGIC_CLOSED: u32 = 0x44454144; // "DEAD"
+pub const STATUS_ACTIVE: u8 = 0;
+pub const STATUS_WINDDOWN: u8 = 1;
+pub const SIDE_FLAT: u8 = 0;
+pub const BPS_DEN: u64 = 10000;
+pub const MAX_LEGS: u64 = 8;
+
+/// Dex (136 bytes). C + I + R + F + B = V.
+#[repr(C)]
+pub struct Dex {
+    magic: u32,
+    version: u8,
+    vault_bump: u8,
+    decimals: u8,
+    allow_freeze: u8,
+    quote_mint: Pubkey,
+    vault_pda: Pubkey,
+    next_market_id: u64,
+    next_portfolio_id: u64,
+    vault_balance: u64,
+    total_capital: u64,
+    total_insurance: u64,
+    total_residual: u64,
+    total_rewards: u64,
+    total_buffer: u64,
+}
+
+/// Market (464 bytes). Byte 5 and bytes 120..128 are reserved zeros, as in Lean.
+#[repr(C)]
+pub struct Market {
+    magic: u32,
+    status: u8,
+    reserved5: u8,
+    max_front_bps: u16,
+    market_id: u64,
+    dex: Pubkey,
+    oracle_auth: Pubkey,
+    mark_price: u64,
+    last_oracle_slot: u64,
+    wind_down_slot: u64,
+    exit_window: u64,
+    max_staleness: u64,
+    reserved120: u64,
+    im_bps: u64,
+    mm_bps: u64,
+    liq_fee_bps: u64,
+    trade_fee_bps: u64,
+    max_move_bps: u64,
+    max_oi: u64,
+    realized_pool: u64,
+    insurance: u64,
+    total_pos_pnl: u64,
+    total_ins_shares: u64,
+    oi_long: u64,
+    oi_short: u64,
+    raw_basis_long: u64,
+    raw_basis_short: u64,
+    adl_long: u64,
+    adl_short: u64,
+    k_long: u64,
+    k_short: u64,
+    resolved_num: u64,
+    resolved_den: u64,
+    active_legs: u64,
+    min_mm: u64,
+    reward_accrued: u64,
+    reward_recipient: Pubkey,
+    funding_cfg: u64,
+    premium_ewma: u64,
+    ins_fronted: u64,
+    insurance_auth: Pubkey,
+    buffer: u64,
+    buffer_auth: Pubkey,
+    cum_fronted: u64,
+    cum_repaid: u64,
+    cum_bad_debt_paid: u64,
+}
+
+/// Portfolio leg (104 bytes; bytes 4..8 reserved).
+#[repr(C)]
+pub struct Leg {
+    active: u8,
+    side: u8,
+    bankrupt_mark: u8,
+    post_oracle: u8,
+    pad4: u32,
+    market_id: u64,
+    market: Pubkey,
+    raw_basis: u64,
+    entry_k: u64,
+    pos_pnl: u64,
+    cached_mm: u64,
+    cached_im: u64,
+    last_refresh_slot: u64,
+    locked_mm: u64,
+}
+
+/// Portfolio (976 bytes) = header of 144 bytes (bytes 5..8 reserved) + 8 legs of 104.
+#[repr(C)]
+pub struct Portfolio {
+    magic: u32,
+    leg_count: u8,
+    pad5: u8,
+    pad6: u16,
+    portfolio_id: u64,
+    total_locked_mm: u64,
+    dex: Pubkey,
+    owner: Pubkey,
+    capital: u64,
+    total_mm: u64,
+    total_im: u64,
+    matcher_ctx: Pubkey,
+    legs: [Leg; 8],
+}
+
+pub const PORTFOLIO_HEADER_SIZE: u64 = 144;
+
+/// InsPool (168 bytes), InsuranceModule.lean InsPoolOff. Bytes 6..8 are zero.
+#[repr(C)]
+pub struct InsPool {
+    magic: u32,
+    bump: u8,
+    pool_kind: u8,
+    pad6: u16,
+    cooldown_slots: u64,
+    total_shares: u64,
+    percolator_prog: Pubkey,
+    dex: Pubkey,
+    market: Pubkey,
+    quote_mint: Pubkey,
+    withdraw_delay_slots: u64,
+    market_id: u64,
+}
+
+/// InsReceipt (136 bytes), InsuranceModule.lean InsRecOff.
+#[repr(C)]
+pub struct InsReceipt {
+    magic: u32,
+    last_deposit_bucket: u32,
+    shares: u64,
+    pool: Pubkey,
+    owner: Pubkey,
+    last_deposit_slot: u64,
+    pending_withdraw_shares: u64,
+    withdraw_unlock_slot: u64,
+    start_slot: u64,
+    withdraw_request_slot: u64,
+    exit_cap_payout: u64,
+    min_shares: u64,
+}
+
+/// PercolatorVault (304 bytes), PercolatorVault.lean PvOff. Bytes 6..8 are zero.
+#[repr(C)]
+pub struct PVault {
+    magic: u32,
+    pda_bump: u8,
+    allowed_count: u8,
+    pad6: u16,
+    perc_prog: Pubkey,
+    dex: Pubkey,
+    vault_portfolio: Pubkey,
+    vault_fee_tok: Pubkey,
+    lockup_slots: u64,
+    deposit_cap: u64,
+    total_shares: u64,
+    min_deposit: u64,
+    allowed_matcher_prog: Pubkey,
+    allowed_markets: [u64; 8],
+    withdraw_delay_slots: u64,
+    total_deposited: u64,
+    total_takeover_fees: u64,
+    total_takeover_count: u64,
+    total_pending_shares: u64,
+}
+
+/// VaultReceipt (152 bytes), PercolatorVault.lean PvRecOff. Bytes 4..8 are zero.
+#[repr(C)]
+pub struct PvReceipt {
+    magic: u32,
+    pad4: u32,
+    vault: Pubkey,
+    owner: Pubkey,
+    shares: u64,
+    last_deposit_slot: u64,
+    pending_withdraw_shares: u64,
+    withdraw_unlock_slot: u64,
+    start_slot: u64,
+    withdraw_request_slot: u64,
+    exit_cap_payout: u64,
+    min_shares: u64,
+    cum_share_slots: u64,
+    last_accrual_slot: u64,
+}
+
+pub fn zero_key() -> u64 {
+    b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".as_ptr()
+}
+
+/// Zero `n` bytes (n a multiple of 8), like zeroWords in Lean.
+pub fn zero_words(at: u64, n: u64) {
+    let mut i: u64 = 0;
+    while i < n {
+        store_u64(at + i, 0);
+        i += 8;
+    }
+}
+
+// ---- arithmetic as in LeanSVM.Math
+pub fn sat_add(a: u64, b: u64) -> u64 ensures { result ≡ min (a + b) (2 ^ 64 - 1) }
+                                      { if a > u64::MAX - b { u64::MAX } else { a + b } }
+pub fn fits(x: u128) -> bool ensures { result ≡ true ↔ x < 2 ^ 64 } { x <= (u64::MAX as u128) }
+pub fn mul_div_ok(a: u64, b: u64, d: u64) -> bool ensures { result ≡ true ↔ (0 < d) × (a * b / d < 2 ^ 64) }
+                                                  { d > 0 && fits((a as u128) * (b as u128) / (d as u128)) } pub fn mul_div(a: u64, b: u64, d: u64) -> u64 requires { 0 < d } requires fits { a * b / d < 2 ^ 64 } ensures floor { result ≡ a * b / d } ensures below { result * d ≤ a * b } ensures tight { a * b < result * d + d }
+                                              { ((a as u128) * (b as u128) / (d as u128)) as u64 }

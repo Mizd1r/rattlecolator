@@ -1,0 +1,73 @@
+-- Facts on natural numbers that the contracts of ins and core rest on. No axioms.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use
+    div-le_of_le-mul, div-mul-le_self, le_trans, lt-div-mul-add, mul-le-mul_left, mul-le-mul_right,
+    mul_comm
+from std.Path use ap, ◌≡◌
+
+-- A floor never gives more than the exact quotient, and less than one unit less.
+pub floor-below : (n d : ℕ) → n / d * d ≤ n
+floor-below n d = div-mul-le_self n d
+
+pub floor-tight : (n d : ℕ) → 0 < d → n < n / d * d + d
+floor-tight n d pos = lt-div-mul-add pos
+
+-- A share of `whole` for `part` out of `total` is at most `whole`.
+pub share-le : (part whole total : ℕ) → part ≤ total → part * whole / total ≤ whole
+share-le part whole total h = div-le_of_le-mul total (mul-le-mul_right whole h)
+
+pub share-le-left : (part whole total : ℕ) → whole ≤ total → part * whole / total ≤ part
+share-le-left part whole total h =
+  div-le_of_le-mul total (le_trans (mul-le-mul_left part h) (omega (mul_comm part total)))
+
+-- Minting on halves, when insurance + fronted doesn't fit 64 bits, still never mints too much.
+pub halves-below :
+  (amount total half worth : ℕ) →
+  worth ≤ 2 * half →
+  amount / 2 * total / half * worth ≤ amount * total
+halves-below amount total half worth h =
+  let minted : ℕ = amount / 2 * total / half in
+  let first : minted * worth ≤ minted * (2 * half) = mul-le-mul_left minted h in
+  let second : minted * half ≤ amount / 2 * total = div-mul-le_self (amount / 2 * total) half in
+  let third : amount / 2 * 2 * total ≤ amount * total = mul-le-mul_right total (div-mul-le_self amount 2) in
+  omega (first, second, third)
+
+-- After a deposit a share is worth no less than before.
+pub deposit-safe :
+  (worth amount total minted : ℕ) →
+  minted * worth ≤ amount * total →
+  worth * (total + minted) ≤ (worth + amount) * total
+deposit-safe worth amount total minted h = omega h
+
+-- After a withdrawal what is left for a share is no less than before.
+pub withdraw-safe :
+  (cash paid burned total left : ℕ) →
+  left + burned ≡ total →
+  paid ≤ cash →
+  paid * total ≤ burned * cash →
+  cash * left ≤ (cash - paid) * total
+withdraw-safe cash paid burned total left whole enough fair =
+  let rest : ℕ = cash - paid in
+  let split : rest + paid ≡ cash = omega in
+  let all : (rest + paid) * total ≡ cash * total = ap (λ c. c * total) split in
+  let parts : cash * (left + burned) ≡ cash * total = ap (λ t. cash * t) whole in
+  omega (all, parts, fair)
+
+-- Margin: rounding up twice never asks for less than the exact requirement.
+pub ceil-twice :
+  (eff mark bps notional required : ℕ) →
+  eff * mark ≤ notional * 1000000 →
+  notional * bps ≤ required * 10000 →
+  eff * mark * bps ≤ required * 1000000 * 10000
+ceil-twice eff mark bps notional required one two =
+  let first : eff * mark * bps ≤ notional * 1000000 * bps = mul-le-mul_right bps one in
+  omega (first, two)
+
+-- Winners get no more than losers are charged, when both sides hold the same open interest.
+pub winners-le-losers :
+  (gain raw_w loss raw_l oi dk : ℕ) →
+  gain * raw_w ≤ oi * dk →
+  oi * dk ≤ loss * raw_l →
+  gain * raw_w ≤ loss * raw_l
+winners-le-losers gain raw_w loss raw_l oi dk h k = le_trans h k

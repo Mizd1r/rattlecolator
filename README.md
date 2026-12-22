@@ -128,8 +128,10 @@ Logs and details: [results/](results/README.md).
 - **Upgradeable.** The programs are upgradeable by `8BkFSY6eAz5F2RNFn59FWzQU3Bb9qj4eRkd7FUMvGqVG`. Any upgrade
   changes the on-chain hash, and `scripts/verify-onchain.sh` (and CI) will report it.
 - **Scope of the evidence.** Behaviour is checked by toly’s fixtures, his test runner and the diff-test against his
-  model and ELF. The Rattle prover was not run on these programs and rattlec’s output is not formally verified.
-  Details and reporting: [SECURITY.md](SECURITY.md).
+  model and ELF. 25 arithmetic functions in `ins` and `core` pass the Rattle prover, plus 33 checks inside 17 more
+  functions. The prover read the source with small mechanical edits, and it does not cover `rc`, `vault`, accounts,
+  token transfers or rattlec’s output: [prover/](prover/README.md). This is not an audit. Details and reporting:
+  [SECURITY.md](SECURITY.md).
 
 ## Repository layout
 
@@ -140,6 +142,7 @@ scripts/       build.sh, verify-onchain.sh, onchain_hash.py, test.sh, difftest.s
 tests/         fixtures (toly), harness (LiteSVM: fixture_replay, ins/vault checks, rc_e2e, diff-test), toly-runner
 deployments/   mainnet.json: program ids and hashes
 results/       test logs and the diff-test report
+prover/        Rattle prover on ins and core: contracts, proofs, logs, prove.sh
 docs/          VERIFY.md
 ```
 

@@ -1,0 +1,550 @@
+#![dialect(Rust)]
+//! Percolator InsuranceModule in rattlec.
+//!
+//! Port of `percolator-lean` `Percolator/InsuranceModule.lean` (lean-svm a35d0e9) and toly's model
+//! `perc.Ins.Module` / `perc.Prog.Ins`: operation numbers, account order, byte offsets,
+//! error codes, check order (the first failing check gives the code) and `sol_log_64_` events
+//! are carried over line by line. Checked against toly's fixtures byte for byte (tests/fixtures).
+//!
+//!   op 0 InitPool        [pool W, payer W S, mkt, dex, quoteMint, percProg, sysProg]
+//!                        data [0, bump u8, cooldown u64, rentLamports u64 (, delay u64 (, kind u8))]
+//!   op 1 Deposit         [pool W, receipt W, owner S, dex W, mkt W, srcTok W, mint, vaultPda W, tokProg, percProg]
+//!                        data [1, amount u64 (, minShares u64)]   CPI: Core op 8/24, owner's signature passed through
+//!   op 2 Withdraw        the same 10 accounts (5 = destTok)  data [2, burn u64 (, minPayout u64)]
+//!                        CPI: Core op 9/25, signed by the pool PDA (invoke_signed)
+//!   op 3 CloseReceipt    [receipt W, owner W S]               data [3]
+//!   op 4 RequestWithdraw [pool, receipt W, owner S, mkt]      data [4, shares u64]
+//!   op 5 CancelWithdraw  [receipt W, owner S]                 data [5]
+//!
+//! Events (as in Lean, `log64 tag a b c d`):
+//!   51 InitPool (cooldown, bump, delay, 0)        52 Deposit (amount, minted, newTotalShares, nav)
+//!   53 Withdraw (burn, payout, newTotalShares, cash) 54 Close (refundLamports, 0, 0, 0)
+//!   55 Request (shares, unlockSlot, exitCap, slot) 56 Cancel (slot, 0, 0, 0)
+//!
+//! Token program: SPL Token or Token-2022, as in Lean (`checkTokenOr2022ProgWithErr`); any
+//! other is rejected with code 120 (invalidTokenProg).
+//!
+//! Contracts (requires/ensures) are not written here and were not checked by the Rattle prover.
+
+use sol::*;
+
+// path
+mod cpi;
+use cpi::*;
+// path
+mod system;
+// path
+mod accounts;
+use accounts::*;
+// path
+mod layout;
+use layout::*;
+
+// ---- IErr (InsuranceModule.lean)
+const E_PROGMM: u64 = 500;
+const E_DEXMM: u64 = 501;
+const E_MKTMM: u64 = 502;
+const E_MINTMM: u64 = 503;
+const E_POOLMM: u64 = 504;
+const E_COOLDOWN: u64 = 505;
+const E_AUTHMM: u64 = 506;
+const E_WIPED: u64 = 508;
+const E_SHARES: u64 = 509;
+const E_MINSHARES: u64 = 510;
+const E_NOTREQ: u64 = 511;
+const E_EXCEEDS: u64 = 512;
+const E_TIMER: u64 = 513;
+const E_PENDING: u64 = 514;
+const E_MINPAY: u64 = 515;
+
+const MAGIC_INS_POOL: u32 = 0x50534E49; // "INSP"
+const MAGIC_INS_RECPT: u32 = 0x52534E49; // "INSR"
+const DEAD_INS_SHARES: u64 = 1000;
+const MAX_COOLDOWN_SLOTS: u64 = 1512000;
+const MAX_WITHDRAW_DELAY_SLOTS: u64 = 1512000;
+const MIN_POOL_RENT: u64 = 2060160;
+const POOL_SIZE: u64 = 168;
+const REC_SIZE: u64 = 136;
+const MKT_SIZE: u64 = 464;
+const DEX_SIZE: u64 = 136;
+
+const EVT_INS_INIT: u64 = 51;
+const EVT_INS_DEPOSIT: u64 = 52;
+const EVT_INS_WITHDRAW: u64 = 53;
+const EVT_INS_CLOSE: u64 = 54;
+const EVT_INS_REQ_WITHDRAW: u64 = 55;
+const EVT_INS_CANCEL_WITHDRAW: u64 = 56;
+
+// Pool field offsets needed as addresses (PDA seeds take pointers into the pool bytes).
+const P_BUMP: u64 = 4;
+const P_COOLDOWN: u64 = 8;
+const P_DELAY: u64 = 152;
+
+fn token_program_id() -> u64 {
+    sol::address_of(b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9")
+}
+
+fn token_2022_id() -> u64 {
+    sol::address_of(b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc")
+}
+
+// SPL Token or Token-2022, as in Lean (checkTokenOr2022ProgWithErr). pump.fun coins after
+// create_v2 are Token-2022 mints, and a memecoin market's collateral is the token itself.
+fn tok_prog_ok(k: u64) -> bool { key_eq(k, token_program_id()) || key_eq(k, token_2022_id()) }
+
+// peekPoolKind: byte 5 of the first account if present (else 0). Every handler checks the
+// pool again (checkInsPool), so a forged byte only leads into a path that fails.
+fn peek_pool_kind(n: u64) -> u64 { if n >= 1 && dlen(0) > 5 { load_u8(dat(0) + 5) as u64 } else { 0 } }
+
+// poolCashOff: insurance (kind 0) or buffer (kind 1)
+fn pool_cash(k: u64, m: &Market) -> u64 ensures { result ≡ specs.cash k m.now.insurance m.now.buffer } { if k == 0 { m.insurance } else { m.buffer } }
+
+// checkInsPool
+fn check_ins_pool(p: u64) -> u64 {
+    if !key_eq(owner(p), prog_key()) { return E_OWNER; }
+    if dlen(p) < POOL_SIZE { return E_ACCDATA; }
+    if magic_of(p) != MAGIC_INS_POOL { return E_MAGIC; }
+    0
+}
+
+// receipt r: owned by the program, size, magic, bound to pool p and owner o
+fn check_receipt(r: u64, p: u64, o: u64) -> u64 {
+    if !key_eq(owner(r), prog_key()) { return E_OWNER; }
+    if dlen(r) != REC_SIZE { return E_ACCDATA; }
+    if magic_of(r) != MAGIC_INS_RECPT { return E_MAGIC; }
+    let rc = InsReceipt::at(dat(r));
+    if !key_eq(rc.pool.as_ptr(), key(p)) { return E_POOLMM; }
+    if !key_eq(rc.owner.as_ptr(), key(o)) { return E_OWNERMM; }
+    0
+}
+
+// live Core market of the same instance as the pool (owner, size, magic, marketId)
+fn live_mkt(m: u64, perc: u64, pool: &InsPool) -> bool {
+    if !(key_eq(owner(m), perc) && dlen(m) >= MKT_SIZE) { return false; }
+    let mk = Market::at(dat(m));
+    mk.magic == MAGIC_MARKET && mk.market_id == pool.market_id
+}
+
+// requestNav / depositNav without the fronting check: saturating I + F, or B
+fn nav_of(k: u64, m: &Market) -> u64 ensures { result ≡ min (specs.nav k m.now.insurance m.now.ins_fronted m.now.buffer) (2 ^ 64 - 1) } { if k == 0 { sat_add(m.insurance, m.ins_fronted) } else { m.buffer } }
+
+// depositMintShares for totSh > 0: exact floor(amount * totSh / nav), and when I + F >= 2^64
+// the price uses halfDen = (I >> 1) + (F >> 1) + ((I & 1) | (F & 1)) and amount >> 1.
+fn mint_by_halves(k: u64, m: &Market) -> bool ensures { result ≡ true ↔ (k ≡ 0) × (2 ^ 64 ≤ m.now.insurance + m.now.ins_fronted) }
+                                              { k == 0 && m.insurance > u64::MAX - m.ins_fronted }
+fn half_den(m: &Market) -> u64 ensures low { m.now.insurance + m.now.ins_fronted ≤ 2 * result } ensures high { 2 * result ≤ m.now.insurance + m.now.ins_fronted + 1 } {
+    (m.insurance >> 1) + (m.ins_fronted >> 1) + ((m.insurance & 1) | (m.ins_fronted & 1))
+}
+
+// CPI into Core: [op u8, amount u64] over 7 accounts [dex W, mkt W, auth S, tok W, mint, vault W, tokProg]
+fn core_cpi(op: u64, amt: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, n_seeds: u64) -> u64 {
+    store_u8(CPI_DATA, op as u8);
+    store_u64(CPI_DATA + 1, amt);
+    cpi_meta(0, key(a), true, false);
+    cpi_meta(1, key(b), true, false);
+    cpi_meta(2, key(c), false, true);
+    cpi_meta(3, key(d), true, false);
+    cpi_meta(4, key(e), false, false);
+    cpi_meta(5, key(f), true, false);
+    cpi_meta(6, key(g), false, false);
+    cpi_info(0, hdr(a));
+    cpi_info(1, hdr(b));
+    cpi_info(2, hdr(c));
+    cpi_info(3, hdr(d));
+    cpi_info(4, hdr(e));
+    cpi_info(5, hdr(f));
+    cpi_info(6, hdr(g));
+    cpi_info(7, hdr(9));
+    cpi_call(key(9), 7, 9, 8, n_seeds)
+}
+
+// writeInsPoolPdaSeedsD: ["ins_pool"|"buf_pool", mkt, cooldown_le (, delay_le), bump]; number of seeds
+fn pool_seeds(kind: u64, mkt_key: u64, cooldown_at: u64, delay_at: u64, delay: u64, bump_at: u64) -> u64 {
+    if kind == 0 { cpi_seed(0, sol::address_of_str("ins_pool"), 8); } else { cpi_seed(0, sol::address_of_str("buf_pool"), 8); }
+    cpi_seed(1, mkt_key, 32);
+    cpi_seed(2, cooldown_at, 8);
+    if delay == 0 {
+        cpi_seed(3, bump_at, 1);
+        return 4;
+    }
+    cpi_seed(3, delay_at, 8);
+    cpi_seed(4, bump_at, 1);
+    5
+}
+
+// ---------------------------------------------------------------- Op 0 InitPool (handleInitPool)
+fn init_pool(n: u64) -> u64 {
+    // parseStrict7
+    if n < 7 { return E_KEYS; }
+    if !no_dups(7) { return E_ALIAS; }
+    let len = ix_len();
+    if len < 18 { return E_IXDATA; }
+    if !signer(1) { return E_SIG; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    // checkSystemProg: all 32 key bytes are zero, else IncorrectProgramId
+    if !key_eq(key(6), zero_key()) { return E_INCORRECT_PROGRAM; }
+    if signer(0) { return E_PARAMS; }
+
+    let bump = ixd8(1);
+    let cooldown = ixd64(2);
+    let rent = ixd64(10);
+    let delay = if len >= 26 { ixd64(18) } else { 0 };
+    let kind = if len >= 27 { ixd8(26) } else { 0 };
+    if kind > 1 { return E_PARAMS; }
+    if cooldown > MAX_COOLDOWN_SLOTS { return E_PARAMS; }
+    if delay > MAX_WITHDRAW_DELAY_SLOTS { return E_PARAMS; }
+    if rent < MIN_POOL_RENT { return E_PARAMS; }
+
+    // pool: a not-yet-created 0-byte account of the system program
+    if !key_eq(owner(0), key(6)) { return E_INITED; }
+    if dlen(0) != 0 { return E_INITED; }
+
+    // a real Core Market (owner percProg) and mkt.insuranceAuth|bufferAuth == pool
+    if !key_eq(owner(2), key(5)) { return E_OWNER; }
+    if dlen(2) < MKT_SIZE { return E_ACCDATA; }
+    if magic_of(2) != MAGIC_MARKET { return E_MAGIC; }
+    let m = Market::at(dat(2));
+    let market_id = m.market_id;
+    if !key_eq(m.dex.as_ptr(), key(3)) { return E_DEXMM; }
+    let auth = if kind == 0 { m.insurance_auth.as_ptr() } else { m.buffer_auth.as_ptr() };
+    if !key_eq(auth, key(0)) { return E_AUTHMM; }
+
+    if !key_eq(owner(3), key(5)) { return E_OWNER; }
+    if dlen(3) < DEX_SIZE { return E_ACCDATA; }
+    if magic_of(3) != MAGIC_DEX { return E_MAGIC; }
+    let d = Dex::at(dat(3));
+    if !key_eq(d.quote_mint.as_ptr(), key(4)) { return E_MINTMM; }
+
+    // create the pool PDA: Transfer (rent top-up) + Allocate and Assign signed with the pool seeds.
+    // Together with !isSigner(pool) the runtime itself checks the exact PDA derivation.
+    let cur = lam(0);
+    if cur < rent {
+        let r = system::transfer(hdr(1), hdr(0), hdr(6), rent - cur, 0);
+        if r != 0 { return r; }
+    }
+    let ns = pool_seeds(kind, key(2), ix_data() + 2, ix_data() + 18, delay, ix_data() + 1);
+    let r1 = system::allocate(hdr(0), hdr(6), POOL_SIZE, ns);
+    if r1 != 0 { return r1; }
+    let ns2 = pool_seeds(kind, key(2), ix_data() + 2, ix_data() + 18, delay, ix_data() + 1);
+    let r2 = system::assign(hdr(0), hdr(6), prog_key(), ns2);
+    if r2 != 0 { return r2; }
+
+    zero_words(dat(0), POOL_SIZE);
+    let p = InsPool::at(dat(0));
+    p.magic = MAGIC_INS_POOL;
+    p.bump = bump as u8;
+    p.pool_kind = kind as u8;
+    p.cooldown_slots = cooldown;
+    p.total_shares = 0;
+    p.withdraw_delay_slots = delay;
+    p.market_id = market_id;
+    memcpy(p.percolator_prog.as_ptr(), key(5), 32);
+    memcpy(p.dex.as_ptr(), key(3), 32);
+    memcpy(p.market.as_ptr(), key(2), 32);
+    memcpy(p.quote_mint.as_ptr(), key(4), 32);
+    log_u64(EVT_INS_INIT, cooldown, bump, delay, 0);
+    0
+}
+
+// ---------------------------------------------------------------- Op 1 Deposit (handleDepositK)
+fn deposit(n: u64) -> u64 {
+    let k = peek_pool_kind(n);
+    let len = ix_len();
+    if !(n >= 10 && (len == 9 || len >= 17)) { return E_IXDATA; }
+    if !no_dups(10) { return E_ALIAS; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    if !signer(2) { return E_SIG; }
+    if !writable(3) { return E_ACCDATA; }
+    if !writable(4) { return E_ACCDATA; }
+    if !writable(5) { return E_ACCDATA; }
+    if !writable(7) { return E_ACCDATA; }
+    let pc = check_ins_pool(0);
+    if pc != 0 { return pc; }
+    if !tok_prog_ok(key(8)) { return E_TOKPROG; }
+
+    let amount = ixd64(1);
+    if amount == 0 { return E_PARAMS; }
+    let min_shares = if len >= 17 { ixd64(9) } else { 0 };
+
+    let p = InsPool::at(dat(0));
+    if !key_eq(key(9), p.percolator_prog.as_ptr()) { return E_PROGMM; }
+    if !key_eq(key(3), p.dex.as_ptr()) { return E_DEXMM; }
+    if !key_eq(key(4), p.market.as_ptr()) { return E_MKTMM; }
+    if !key_eq(key(6), p.quote_mint.as_ptr()) { return E_MINTMM; }
+
+    if !key_eq(owner(4), key(9)) { return E_OWNER; }
+    if dlen(4) < MKT_SIZE { return E_ACCDATA; }
+    if magic_of(4) != MAGIC_MARKET { return E_MAGIC; }
+    let m = Market::at(dat(4));
+    if p.market_id != m.market_id { return E_MARKETMM; }
+    if m.status != STATUS_ACTIVE { return E_STATUS; }
+
+    // depositNav: live I + F before the CPI and the maxFrontBps invariant
+    let nav = nav_of(k, m);
+    if k == 0 {
+        let bps = m.max_front_bps as u64;
+        if !mul_div_ok(nav, bps, BPS_DEN) { return E_OVERFLOW; }
+        if m.ins_fronted > mul_div(nav, bps, BPS_DEN) { return E_PARAMS; }
+    }
+
+    if !key_eq(owner(1), prog_key()) { return E_OWNER; }
+    if dlen(1) != REC_SIZE { return E_ACCDATA; }
+
+    // shares are computed (and checked against minShares) before any write
+    let tot = p.total_shares;
+    let mut minted: u64 = 0;
+    let mut new_tot: u64 = 0;
+    if tot == 0 {
+        if amount <= DEAD_INS_SHARES { return E_PARAMS; }
+        minted = amount - DEAD_INS_SHARES;
+        if nav > u64::MAX - amount { return E_OVERFLOW; }
+        new_tot = nav + amount; prove! { minted + 1000 ≡ amount };
+    } else {
+        if nav == 0 { return E_WIPED; }
+        if mint_by_halves(k, m) {
+            let hd = half_den(m);
+            if !mul_div_ok(amount >> 1, tot, hd) { return E_OVERFLOW; }
+            minted = mul_div(amount >> 1, tot, hd); prove! { minted * (specs.nav k m.old.insurance m.old.ins_fronted m.old.buffer) ≤ amount * tot };
+        } else {
+            if !mul_div_ok(amount, tot, nav) { return E_OVERFLOW; }
+            minted = mul_div(amount, tot, nav); prove! { minted * (specs.nav k m.old.insurance m.old.ins_fronted m.old.buffer) ≤ amount * tot };
+        }
+        if minted == 0 { return E_PARAMS; }
+        if tot > u64::MAX - minted { return E_OVERFLOW; }
+        new_tot = tot + minted; prove! { (new_tot ≡ tot + minted) × ((specs.nav k m.old.insurance m.old.ins_fronted m.old.buffer) * new_tot ≤ ((specs.nav k m.old.insurance m.old.ins_fronted m.old.buffer) + amount) * tot) };
+    }
+    if minted < min_shares { return E_MINSHARES; }
+
+    // receipt: fresh (magic 0, signature required) or an existing one of this pool and owner
+    let rc = InsReceipt::at(dat(1));
+    if rc.magic == 0 {
+        if !signer(1) { return E_SIG; }
+        zero_words(dat(1), REC_SIZE);
+        rc.magic = MAGIC_INS_RECPT;
+        memcpy(rc.pool.as_ptr(), key(0), 32);
+        memcpy(rc.owner.as_ptr(), key(2), 32);
+    } else {
+        if rc.magic != MAGIC_INS_RECPT { return E_MAGIC; }
+        if !key_eq(rc.pool.as_ptr(), key(0)) { return E_POOLMM; }
+        if !key_eq(rc.owner.as_ptr(), key(2)) { return E_OWNERMM; }
+    }
+
+    let old_sh = rc.shares;
+    let old_min = rc.min_shares;
+    if old_sh > u64::MAX - minted { return E_OVERFLOW; }
+    let new_sh = old_sh + minted; prove! { new_sh ≡ old_sh + minted };
+    let slot = slot();
+    p.total_shares = new_tot;
+    rc.shares = new_sh;
+    rc.last_deposit_bucket = ((slot >> 4) & 0xffff_ffff) as u32;
+    rc.last_deposit_slot = slot;
+    rc.start_slot = slot;
+    rc.min_shares = if old_sh == 0 { new_sh } else if old_min <= new_sh { old_min } else { new_sh };
+
+    // CPI into Core op 8 / op 24, owner's signature passed through
+    let op = if k == 0 { 8 } else { 24 };
+    let r = core_cpi(op, amount, 3, 4, 2, 5, 6, 7, 8, 0);
+    if r != 0 { return r; }
+    log_u64(EVT_INS_DEPOSIT, amount, minted, new_tot, nav);
+    0
+}
+
+// ---------------------------------------------------------------- Op 2 Withdraw (withdrawAction)
+fn withdraw(n: u64) -> u64 {
+    let k = peek_pool_kind(n);
+    if n < 10 { return E_IXDATA; }
+    if !no_dups(10) { return E_ALIAS; }
+    let len = ix_len();
+    if len < 9 { return E_IXDATA; }
+    // withdrawQuery
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    if !signer(2) { return E_SIG; }
+    let pc = check_ins_pool(0);
+    if pc != 0 { return pc; }
+    let p = InsPool::at(dat(0));
+    if !key_eq(key(9), p.percolator_prog.as_ptr()) { return E_PROGMM; }
+    if !key_eq(key(3), p.dex.as_ptr()) { return E_DEXMM; }
+    if !key_eq(key(4), p.market.as_ptr()) { return E_MKTMM; }
+    if !key_eq(key(6), p.quote_mint.as_ptr()) { return E_MINTMM; }
+    let rcc = check_receipt(1, 0, 2);
+    if rcc != 0 { return rcc; }
+    let rc = InsReceipt::at(dat(1));
+    let burn = ixd64(1);
+    let min_payout = if len == 17 { ixd64(9) } else { 0 };
+    if burn == 0 { return E_PARAMS; }
+    let cur_sh = rc.shares;
+    let tot = p.total_shares;
+    if cur_sh > tot { return E_NONZERO; }
+    if burn > cur_sh { return E_FUNDS; }
+    if tot == 0 { return E_NONZERO; }
+    let cd = p.cooldown_slots;
+    let dep_slot = rc.last_deposit_slot;
+    let delay = p.withdraw_delay_slots;
+    let pending = rc.pending_withdraw_shares;
+    let old_req = rc.withdraw_request_slot;
+    let unlock = rc.withdraw_unlock_slot;
+    let exit_cap = rc.exit_cap_payout;
+    let old_min = rc.min_shares;
+    let cash = if live_mkt(4, key(9), p) { pool_cash(k, Market::at(dat(4))) } else { 0 };
+
+    // withdrawComputeRun
+    let slot = slot();
+    if cd > 0 {
+        if dep_slot > u64::MAX - cd { return E_OVERFLOW; }
+        if slot < dep_slot + cd { return E_COOLDOWN; }
+    }
+    let mut cap_limit: u64 = u64::MAX;
+    if delay > 0 {
+        if pending == 0 { return E_NOTREQ; }
+        if burn > pending { return E_EXCEEDS; }
+        if slot < unlock { return E_TIMER; }
+        if !mul_div_ok(burn, exit_cap, pending) { return E_OVERFLOW; }
+        cap_limit = mul_div(burn, exit_cap, pending); prove! { (burn ≤ pending) × (cap_limit ≤ exit_cap) };
+    }
+    if !mul_div_ok(burn, cash, tot) { return E_OVERFLOW; }
+    let live_payout = mul_div(burn, cash, tot); prove! { live_payout ≤ cash };
+    // mkWithdrawPlan
+    let payout = if live_payout <= cap_limit { live_payout } else { cap_limit }; prove! { (payout ≤ cash) × (payout ≤ cap_limit) × (payout * tot ≤ burn * cash) };
+    let new_rec = cur_sh - burn;
+    let new_min = if new_rec == 0 { 0 } else if old_min <= new_rec { old_min } else { new_rec };
+    let new_tot = tot - burn; prove! { (new_tot + burn ≡ tot) × (new_rec + burn ≡ cur_sh) × (new_rec ≤ new_tot) × (cash * new_tot ≤ (cash - payout) * tot) };
+    let new_pending = if delay > 0 { pending - burn } else { pending }; prove! { 0 < delay → new_pending + burn ≡ pending };
+    let new_req = if delay > 0 && new_pending == 0 { 0 } else { old_req };
+    let new_unlock = if delay > 0 && new_pending == 0 { 0 } else { unlock };
+    let new_cap = if delay > 0 { if new_pending == 0 { 0 } else { exit_cap - cap_limit } } else { exit_cap }; prove! { 0 < delay → new_cap + payout ≤ exit_cap };
+    if payout < min_payout { return E_MINPAY; }
+    if payout > 0 {
+        if !writable(3) { return E_ACCDATA; }
+        if !writable(4) { return E_ACCDATA; }
+        if !writable(5) { return E_ACCDATA; }
+        if !writable(7) { return E_ACCDATA; }
+        if !tok_prog_ok(key(8)) { return E_TOKPROG; }
+    }
+
+    // writes: pool, then receipt
+    p.total_shares = new_tot;
+    rc.shares = new_rec;
+    rc.min_shares = new_min;
+    rc.pending_withdraw_shares = new_pending;
+    rc.withdraw_request_slot = new_req;
+    rc.withdraw_unlock_slot = new_unlock;
+    rc.exit_cap_payout = new_cap;
+
+    // withdrawAfter: CPI into Core op 9 / op 25 signed by the pool PDA (seeds from the pool bytes)
+    if payout > 0 {
+        let ns = pool_seeds(k, key(4), dat(0) + P_COOLDOWN, dat(0) + P_DELAY, delay, dat(0) + P_BUMP);
+        let op = if k == 0 { 9 } else { 25 };
+        let r = core_cpi(op, payout, 3, 4, 0, 5, 6, 7, 8, ns);
+        if r != 0 { return r; }
+    }
+    log_u64(EVT_INS_WITHDRAW, burn, payout, new_tot, cash);
+    0
+}
+
+// ---------------------------------------------------------------- Op 3 CloseReceipt (closeAction)
+fn close_receipt(n: u64) -> u64 {
+    // parseStrict2
+    if n < 2 { return E_KEYS; }
+    if !no_dups(2) { return E_ALIAS; }
+    // closeQuery
+    if key_eq(key(0), key(1)) { return E_ALIAS; }
+    if !writable(0) { return E_ACCDATA; }
+    if !writable(1) { return E_ACCDATA; }
+    if !signer(1) { return E_SIG; }
+    if !key_eq(owner(0), prog_key()) { return E_OWNER; }
+    if dlen(0) != REC_SIZE { return E_ACCDATA; }
+    if magic_of(0) != MAGIC_INS_RECPT { return E_MAGIC; }
+    let rc = InsReceipt::at(dat(0));
+    if !key_eq(rc.owner.as_ptr(), key(1)) { return E_OWNERMM; }
+    if rc.shares != 0 { return E_SHARES; }
+    // Query.Close.run: transfer all the rent to the owner
+    let refund = lam(0);
+    let dst = lam(1);
+    if dst > u64::MAX - refund { return E_OVERFLOW; }
+    zero_words(dat(0), REC_SIZE);
+    rc.magic = MAGIC_CLOSED;
+    set_lam(1, dst + refund);
+    set_lam(0, 0);
+    log_u64(EVT_INS_CLOSE, refund, 0, 0, 0);
+    0
+}
+
+// ---------------------------------------------------------------- Op 4 RequestWithdraw (requestAction)
+fn request_withdraw(n: u64) -> u64 {
+    let k = peek_pool_kind(n);
+    // parseStrict4
+    if n < 4 { return E_KEYS; }
+    if !no_dups(4) { return E_ALIAS; }
+    if ix_len() < 9 { return E_IXDATA; }
+    // quote
+    if !writable(1) { return E_ACCDATA; }
+    if !signer(2) { return E_SIG; }
+    let pc = check_ins_pool(0);
+    if pc != 0 { return pc; }
+    let rcc = check_receipt(1, 0, 2);
+    if rcc != 0 { return rcc; }
+    let p = InsPool::at(dat(0));
+    let rc = InsReceipt::at(dat(1));
+    let req = ixd64(1);
+    if req == 0 { return E_PARAMS; }
+    let cur_sh = rc.shares;
+    let delay = p.withdraw_delay_slots;
+    if delay == 0 { return E_PARAMS; }
+    if !key_eq(key(3), p.market.as_ptr()) { return E_MKTMM; }
+    let tot = p.total_shares;
+    if tot == 0 { return E_NONZERO; }
+    if req > cur_sh { return E_FUNDS; }
+    if rc.pending_withdraw_shares != 0 { return E_PENDING; }
+    let nav = if live_mkt(3, p.percolator_prog.as_ptr(), p) { nav_of(k, Market::at(dat(3))) } else { 0 };
+    if !mul_div_ok(req, nav, tot) { return E_OVERFLOW; }
+    let cap = mul_div(req, nav, tot); prove! { (req ≤ cur_sh) × (cap * tot ≤ req * nav) × (cur_sh ≤ tot → cap ≤ nav) };
+    // compute: unlock = slot + delay (checked)
+    let slot = slot();
+    if slot > u64::MAX - delay { return E_OVERFLOW; }
+    let unlock = slot + delay;
+    rc.pending_withdraw_shares = req;
+    rc.withdraw_request_slot = slot;
+    rc.withdraw_unlock_slot = unlock;
+    rc.exit_cap_payout = cap;
+    log_u64(EVT_INS_REQ_WITHDRAW, req, unlock, cap, slot);
+    0
+}
+
+// ---------------------------------------------------------------- Op 5 CancelWithdraw (cancelAction)
+fn cancel_withdraw(n: u64) -> u64 {
+    // RecordAction.runEntry: parseStrict2, then signedRecord
+    if n < 2 { return E_KEYS; }
+    if !no_dups(2) { return E_ALIAS; }
+    if !writable(0) { return E_ACCDATA; }
+    if !signer(1) { return E_SIG; }
+    if !key_eq(owner(0), prog_key()) { return E_OWNER; }
+    if dlen(0) != REC_SIZE { return E_ACCDATA; }
+    if magic_of(0) != MAGIC_INS_RECPT { return E_MAGIC; }
+    let rc = InsReceipt::at(dat(0));
+    if !key_eq(rc.owner.as_ptr(), key(1)) { return E_OWNERMM; }
+    let slot = slot();
+    rc.pending_withdraw_shares = 0;
+    rc.withdraw_request_slot = 0;
+    rc.withdraw_unlock_slot = 0;
+    rc.exit_cap_payout = 0;
+    rc.start_slot = slot;
+    log_u64(EVT_INS_CANCEL_WITHDRAW, slot, 0, 0, 0);
+    0
+}
+
+// entrypoint
+pub fn entrypoint(input: u64) -> u64 {
+    let n = load_accounts(input);
+    if ix_len() < 1 { return E_IXDATA; }
+    let op = ixd8(0);
+    if op == 0 { return init_pool(n); }
+    if op == 1 { return deposit(n); }
+    if op == 2 { return withdraw(n); }
+    if op == 3 { return close_receipt(n); }
+    if op == 4 { return request_withdraw(n); }
+    if op == 5 { return cancel_withdraw(n); }
+    E_INSTR
+}

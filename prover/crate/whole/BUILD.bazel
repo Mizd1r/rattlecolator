@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# A program that reaches both entry points. Its verdict joins the crates' theorems and lists every axiom that they use.
+rattle_binary(
+    name = "whole",
+    deps = [
+        "//core_perc",
+        "//ins",
+        "@rattle//library/std",
+    ],
+)

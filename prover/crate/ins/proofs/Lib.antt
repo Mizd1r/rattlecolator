@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Arith
+pub mod Halves
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use ◌+◌
+from Rattle.ins.crate.needs use deposit-prove-then-mint_by_halves-goal
+from Rattle.ins.crate.proofs.Arith use halves-below
+from Rattle.ins.crate.proofs.Halves use half-high, half-low
+
+pub ruleset default_tactic = (auto)
+
+-- With these the tactic itself answers half_den, so broken code there leaves an open goal.
+pub ruleset half_den-default_tactic = (auto, half-low, half-high)
+
+pub deposit-prove-then-mint_by_halves {𝓁} : deposit-prove-then-mint_by_halves-goal {𝓁}
+deposit-prove-then-mint_by_halves known =
+  grind
+    (halves-below known.ixd64-amount.result known.at-p.result.old.total_shares known.half_den-hd.result
+        (known.at-m.result.old.insurance + known.at-m.result.old.ins_fronted) known.half_den-hd.ensures.low,
+      known.mint_by_halves.ensures.value, known.if-mint_by_halves.is, known.mul_div-minted.ensures.floor)

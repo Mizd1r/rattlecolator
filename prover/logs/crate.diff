@@ -1,0 +1,522 @@
+--- annotated/programs/ins/ins.rt
++++ crate/ins/src/lib.rt
+@@ -28,15 +28,15 @@
+ 
+ use sol::*;
+ 
+-#[path = "../../vendor/rattlec-109dccc/lib/cpi.rt"]
++// path
+ mod cpi;
+ use cpi::*;
+-#[path = "../../vendor/rattlec-109dccc/lib/system.rt"]
++// path
+ mod system;
+-#[path = "../common/accounts.rt"]
++// path
+ mod accounts;
+ use accounts::*;
+-#[path = "../common/layout.rt"]
++// path
+ mod layout;
+ use layout::*;
+ 
+@@ -81,11 +81,11 @@
+ const P_DELAY: u64 = 152;
+ 
+ fn token_program_id() -> u64 {
+-    b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9".as_ptr()
++    sol::address_of(b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9")
+ }
+ 
+ fn token_2022_id() -> u64 {
+-    b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc".as_ptr()
++    sol::address_of(b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc")
+ }
+ 
+ // SPL Token or Token-2022, as in Lean (checkTokenOr2022ProgWithErr). pump.fun coins after
+@@ -160,7 +160,7 @@
+ 
+ // writeInsPoolPdaSeedsD: ["ins_pool"|"buf_pool", mkt, cooldown_le (, delay_le), bump]; number of seeds
+ fn pool_seeds(kind: u64, mkt_key: u64, cooldown_at: u64, delay_at: u64, delay: u64, bump_at: u64) -> u64 {
+-    if kind == 0 { cpi_seed(0, "ins_pool".as_ptr(), 8); } else { cpi_seed(0, "buf_pool".as_ptr(), 8); }
++    if kind == 0 { cpi_seed(0, sol::address_of_str("ins_pool"), 8); } else { cpi_seed(0, sol::address_of_str("buf_pool"), 8); }
+     cpi_seed(1, mkt_key, 32);
+     cpi_seed(2, cooldown_at, 8);
+     if delay == 0 {
+@@ -535,8 +535,8 @@
+     0
+ }
+ 
+-#[entrypoint]
+-fn entrypoint(input: u64) -> u64 {
++// entrypoint
++pub fn entrypoint(input: u64) -> u64 {
+     let n = load_accounts(input);
+     if ix_len() < 1 { return E_IXDATA; }
+     let op = ixd8(0);
+--- annotated/programs/common/layout.rt
++++ crate/ins/src/layout.rt
+@@ -54,109 +54,109 @@
+ /// Dex (136 bytes). C + I + R + F + B = V.
+ #[repr(C)]
+ pub struct Dex {
+-    magic: u32,
+-    version: u8,
+-    vault_bump: u8,
+-    decimals: u8,
+-    allow_freeze: u8,
+-    quote_mint: Pubkey,
+-    vault_pda: Pubkey,
+-    next_market_id: u64,
+-    next_portfolio_id: u64,
+-    vault_balance: u64,
+-    total_capital: u64,
+-    total_insurance: u64,
+-    total_residual: u64,
+-    total_rewards: u64,
+-    total_buffer: u64,
++    pub magic: u32,
++    pub version: u8,
++    pub vault_bump: u8,
++    pub decimals: u8,
++    pub allow_freeze: u8,
++    pub quote_mint: Pubkey,
++    pub vault_pda: Pubkey,
++    pub next_market_id: u64,
++    pub next_portfolio_id: u64,
++    pub vault_balance: u64,
++    pub total_capital: u64,
++    pub total_insurance: u64,
++    pub total_residual: u64,
++    pub total_rewards: u64,
++    pub total_buffer: u64,
+ }
+ 
+ /// Market (464 bytes). Byte 5 and bytes 120..128 are reserved zeros, as in Lean.
+ #[repr(C)]
+ pub struct Market {
+-    magic: u32,
+-    status: u8,
+-    reserved5: u8,
+-    max_front_bps: u16,
+-    market_id: u64,
+-    dex: Pubkey,
+-    oracle_auth: Pubkey,
+-    mark_price: u64,
+-    last_oracle_slot: u64,
+-    wind_down_slot: u64,
+-    exit_window: u64,
+-    max_staleness: u64,
+-    reserved120: u64,
+-    im_bps: u64,
+-    mm_bps: u64,
+-    liq_fee_bps: u64,
+-    trade_fee_bps: u64,
+-    max_move_bps: u64,
+-    max_oi: u64,
+-    realized_pool: u64,
+-    insurance: u64,
+-    total_pos_pnl: u64,
+-    total_ins_shares: u64,
+-    oi_long: u64,
+-    oi_short: u64,
+-    raw_basis_long: u64,
+-    raw_basis_short: u64,
+-    adl_long: u64,
+-    adl_short: u64,
+-    k_long: u64,
+-    k_short: u64,
+-    resolved_num: u64,
+-    resolved_den: u64,
+-    active_legs: u64,
+-    min_mm: u64,
+-    reward_accrued: u64,
+-    reward_recipient: Pubkey,
+-    funding_cfg: u64,
+-    premium_ewma: u64,
+-    ins_fronted: u64,
+-    insurance_auth: Pubkey,
+-    buffer: u64,
+-    buffer_auth: Pubkey,
+-    cum_fronted: u64,
+-    cum_repaid: u64,
+-    cum_bad_debt_paid: u64,
++    pub magic: u32,
++    pub status: u8,
++    pub reserved5: u8,
++    pub max_front_bps: u16,
++    pub market_id: u64,
++    pub dex: Pubkey,
++    pub oracle_auth: Pubkey,
++    pub mark_price: u64,
++    pub last_oracle_slot: u64,
++    pub wind_down_slot: u64,
++    pub exit_window: u64,
++    pub max_staleness: u64,
++    pub reserved120: u64,
++    pub im_bps: u64,
++    pub mm_bps: u64,
++    pub liq_fee_bps: u64,
++    pub trade_fee_bps: u64,
++    pub max_move_bps: u64,
++    pub max_oi: u64,
++    pub realized_pool: u64,
++    pub insurance: u64,
++    pub total_pos_pnl: u64,
++    pub total_ins_shares: u64,
++    pub oi_long: u64,
++    pub oi_short: u64,
++    pub raw_basis_long: u64,
++    pub raw_basis_short: u64,
++    pub adl_long: u64,
++    pub adl_short: u64,
++    pub k_long: u64,
++    pub k_short: u64,
++    pub resolved_num: u64,
++    pub resolved_den: u64,
++    pub active_legs: u64,
++    pub min_mm: u64,
++    pub reward_accrued: u64,
++    pub reward_recipient: Pubkey,
++    pub funding_cfg: u64,
++    pub premium_ewma: u64,
++    pub ins_fronted: u64,
++    pub insurance_auth: Pubkey,
++    pub buffer: u64,
++    pub buffer_auth: Pubkey,
++    pub cum_fronted: u64,
++    pub cum_repaid: u64,
++    pub cum_bad_debt_paid: u64,
+ }
+ 
+ /// Portfolio leg (104 bytes; bytes 4..8 reserved).
+ #[repr(C)]
+ pub struct Leg {
+-    active: u8,
+-    side: u8,
+-    bankrupt_mark: u8,
+-    post_oracle: u8,
+-    pad4: u32,
+-    market_id: u64,
+-    market: Pubkey,
+-    raw_basis: u64,
+-    entry_k: u64,
+-    pos_pnl: u64,
+-    cached_mm: u64,
+-    cached_im: u64,
+-    last_refresh_slot: u64,
+-    locked_mm: u64,
++    pub active: u8,
++    pub side: u8,
++    pub bankrupt_mark: u8,
++    pub post_oracle: u8,
++    pub pad4: u32,
++    pub market_id: u64,
++    pub market: Pubkey,
++    pub raw_basis: u64,
++    pub entry_k: u64,
++    pub pos_pnl: u64,
++    pub cached_mm: u64,
++    pub cached_im: u64,
++    pub last_refresh_slot: u64,
++    pub locked_mm: u64,
+ }
+ 
+ /// Portfolio (976 bytes) = header of 144 bytes (bytes 5..8 reserved) + 8 legs of 104.
+ #[repr(C)]
+ pub struct Portfolio {
+-    magic: u32,
+-    leg_count: u8,
+-    pad5: u8,
+-    pad6: u16,
+-    portfolio_id: u64,
+-    total_locked_mm: u64,
+-    dex: Pubkey,
+-    owner: Pubkey,
+-    capital: u64,
+-    total_mm: u64,
+-    total_im: u64,
+-    matcher_ctx: Pubkey,
+-    legs: [Leg; 8],
++    pub magic: u32,
++    pub leg_count: u8,
++    pub pad5: u8,
++    pub pad6: u16,
++    pub portfolio_id: u64,
++    pub total_locked_mm: u64,
++    pub dex: Pubkey,
++    pub owner: Pubkey,
++    pub capital: u64,
++    pub total_mm: u64,
++    pub total_im: u64,
++    pub matcher_ctx: Pubkey,
++    pub legs: [Leg; 8],
+ }
+ 
+ pub const PORTFOLIO_HEADER_SIZE: u64 = 144;
+@@ -164,82 +164,82 @@
+ /// InsPool (168 bytes), InsuranceModule.lean InsPoolOff. Bytes 6..8 are zero.
+ #[repr(C)]
+ pub struct InsPool {
+-    magic: u32,
+-    bump: u8,
+-    pool_kind: u8,
+-    pad6: u16,
+-    cooldown_slots: u64,
+-    total_shares: u64,
+-    percolator_prog: Pubkey,
+-    dex: Pubkey,
+-    market: Pubkey,
+-    quote_mint: Pubkey,
+-    withdraw_delay_slots: u64,
+-    market_id: u64,
++    pub magic: u32,
++    pub bump: u8,
++    pub pool_kind: u8,
++    pub pad6: u16,
++    pub cooldown_slots: u64,
++    pub total_shares: u64,
++    pub percolator_prog: Pubkey,
++    pub dex: Pubkey,
++    pub market: Pubkey,
++    pub quote_mint: Pubkey,
++    pub withdraw_delay_slots: u64,
++    pub market_id: u64,
+ }
+ 
+ /// InsReceipt (136 bytes), InsuranceModule.lean InsRecOff.
+ #[repr(C)]
+ pub struct InsReceipt {
+-    magic: u32,
+-    last_deposit_bucket: u32,
+-    shares: u64,
+-    pool: Pubkey,
+-    owner: Pubkey,
+-    last_deposit_slot: u64,
+-    pending_withdraw_shares: u64,
+-    withdraw_unlock_slot: u64,
+-    start_slot: u64,
+-    withdraw_request_slot: u64,
+-    exit_cap_payout: u64,
+-    min_shares: u64,
++    pub magic: u32,
++    pub last_deposit_bucket: u32,
++    pub shares: u64,
++    pub pool: Pubkey,
++    pub owner: Pubkey,
++    pub last_deposit_slot: u64,
++    pub pending_withdraw_shares: u64,
++    pub withdraw_unlock_slot: u64,
++    pub start_slot: u64,
++    pub withdraw_request_slot: u64,
++    pub exit_cap_payout: u64,
++    pub min_shares: u64,
+ }
+ 
+ /// PercolatorVault (304 bytes), PercolatorVault.lean PvOff. Bytes 6..8 are zero.
+ #[repr(C)]
+ pub struct PVault {
+-    magic: u32,
+-    pda_bump: u8,
+-    allowed_count: u8,
+-    pad6: u16,
+-    perc_prog: Pubkey,
+-    dex: Pubkey,
+-    vault_portfolio: Pubkey,
+-    vault_fee_tok: Pubkey,
+-    lockup_slots: u64,
+-    deposit_cap: u64,
+-    total_shares: u64,
+-    min_deposit: u64,
+-    allowed_matcher_prog: Pubkey,
+-    allowed_markets: [u64; 8],
+-    withdraw_delay_slots: u64,
+-    total_deposited: u64,
+-    total_takeover_fees: u64,
+-    total_takeover_count: u64,
+-    total_pending_shares: u64,
++    pub magic: u32,
++    pub pda_bump: u8,
++    pub allowed_count: u8,
++    pub pad6: u16,
++    pub perc_prog: Pubkey,
++    pub dex: Pubkey,
++    pub vault_portfolio: Pubkey,
++    pub vault_fee_tok: Pubkey,
++    pub lockup_slots: u64,
++    pub deposit_cap: u64,
++    pub total_shares: u64,
++    pub min_deposit: u64,
++    pub allowed_matcher_prog: Pubkey,
++    pub allowed_markets: [u64; 8],
++    pub withdraw_delay_slots: u64,
++    pub total_deposited: u64,
++    pub total_takeover_fees: u64,
++    pub total_takeover_count: u64,
++    pub total_pending_shares: u64,
+ }
+ 
+ /// VaultReceipt (152 bytes), PercolatorVault.lean PvRecOff. Bytes 4..8 are zero.
+ #[repr(C)]
+ pub struct PvReceipt {
+-    magic: u32,
+-    pad4: u32,
+-    vault: Pubkey,
+-    owner: Pubkey,
+-    shares: u64,
+-    last_deposit_slot: u64,
+-    pending_withdraw_shares: u64,
+-    withdraw_unlock_slot: u64,
+-    start_slot: u64,
+-    withdraw_request_slot: u64,
+-    exit_cap_payout: u64,
+-    min_shares: u64,
+-    cum_share_slots: u64,
+-    last_accrual_slot: u64,
++    pub magic: u32,
++    pub pad4: u32,
++    pub vault: Pubkey,
++    pub owner: Pubkey,
++    pub shares: u64,
++    pub last_deposit_slot: u64,
++    pub pending_withdraw_shares: u64,
++    pub withdraw_unlock_slot: u64,
++    pub start_slot: u64,
++    pub withdraw_request_slot: u64,
++    pub exit_cap_payout: u64,
++    pub min_shares: u64,
++    pub cum_share_slots: u64,
++    pub last_accrual_slot: u64,
+ }
+ 
+ pub fn zero_key() -> u64 {
+-    b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".as_ptr()
++    sol::address_of(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+ }
+ 
+ /// Zero `n` bytes (n a multiple of 8), like zeroWords in Lean.
+--- annotated/vendor/rattlec-109dccc/lib/system.rt
++++ crate/ins/src/system.rt
+@@ -31,7 +31,7 @@
+ 
+ /// The system program's id: 32 zero bytes.
+ pub fn system_program_id() -> u64 {
+-    b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".as_ptr()
++    sol::address_of(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+ }
+ 
+ fn is_system(system: u64) -> bool {
+--- annotated/programs/core/core.rt
++++ crate/core_perc/src/lib.rt
+@@ -14,17 +14,17 @@
+ 
+ use sol::*;
+ 
+-#[path = "../../vendor/rattlec-109dccc/lib/cpi.rt"]
++// path
+ mod cpi;
+ use cpi::*;
+-#[path = "../../vendor/rattlec-109dccc/lib/system.rt"]
++// path
+ mod system;
+-#[path = "../../vendor/rattlec-109dccc/lib/token.rt"]
++// path
+ mod token;
+-#[path = "../common/accounts.rt"]
++// path
+ mod accounts;
+ use accounts::*;
+-#[path = "kern.rt"]
++// path
+ mod kern;
+ use kern::*;
+ 
+@@ -60,7 +60,7 @@
+ 
+ // seeds of the vault PDA ["dvlt", dex, bump] (dex = account di); number of seeds
+ fn vault_seeds(di: u64) -> u64 {
+-    cpi_seed(0, "dvlt".as_ptr(), 4);
++    cpi_seed(0, sol::address_of_str("dvlt"), 4);
+     cpi_seed(1, key(di), 32);
+     cpi_seed(2, dat(di).wrapping_add(DX_VAULT_BUMP), 1);
+     3
+@@ -149,12 +149,12 @@
+         let r = system::transfer(hdr(1), hdr(3), hdr(5), rent - cur_lam, 0);
+         if r != 0 { return r; }
+     }
+-    cpi_seed(0, "dvlt".as_ptr(), 4);
++    cpi_seed(0, sol::address_of_str("dvlt"), 4);
+     cpi_seed(1, key(0), 32);
+     cpi_seed(2, ix_data() + 1, 1);
+     let r1 = system::allocate(hdr(3), hdr(5), TOKEN_ACC_SIZE, 3);
+     if r1 != 0 { return r1; }
+-    cpi_seed(0, "dvlt".as_ptr(), 4);
++    cpi_seed(0, sol::address_of_str("dvlt"), 4);
+     cpi_seed(1, key(0), 32);
+     cpi_seed(2, ix_data() + 1, 1);
+     let r2 = system::assign(hdr(3), hdr(5), key(4), 3);
+@@ -1160,8 +1160,8 @@
+     0
+ }
+ 
+-#[entrypoint]
+-fn entrypoint(input: u64) -> u64 {
++// entrypoint
++pub fn entrypoint(input: u64) -> u64 {
+     store_u64(INPUT_AT, input);
+     let n = load_accounts(input);
+     if n > MAX_ACC { return E_KEYS; }
+--- annotated/programs/core/kern.rt
++++ crate/core_perc/src/kern.rt
+@@ -257,10 +257,10 @@
+ }
+ 
+ pub fn spl_token_id() -> u64 {
+-    b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9".as_ptr()
++    sol::address_of(b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9")
+ }
+ pub fn token_2022_id() -> u64 {
+-    b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc".as_ptr()
++    sol::address_of(b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc")
+ }
+ /// checkTokenProg: SPL Token or Token-2022 (PErr.invalidTokenProg)
+ pub fn check_token_prog(i: u64) -> u64 {
+--- annotated/vendor/rattlec-109dccc/lib/system.rt
++++ crate/core_perc/src/system.rt
+@@ -31,7 +31,7 @@
+ 
+ /// The system program's id: 32 zero bytes.
+ pub fn system_program_id() -> u64 {
+-    b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".as_ptr()
++    sol::address_of(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+ }
+ 
+ fn is_system(system: u64) -> bool {
+--- annotated/vendor/rattlec-109dccc/lib/token.rt
++++ crate/core_perc/src/token.rt
+@@ -57,21 +57,21 @@
+ 
+ /// SPL Token's program id.
+ pub fn token_program_id() -> u64 {
+-    b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9".as_ptr()
++    sol::address_of(b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9")
+ }
+ 
+ /// Token-2022's program id.
+ pub fn token_2022_program_id() -> u64 {
+-    b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc".as_ptr()
++    sol::address_of(b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc")
+ }
+ 
+ /// The associated token account program's id.
+ pub fn ata_program_id() -> u64 {
+-    b"\x8c\x97\x25\x8f\x4e\x24\x89\xf1\xbb\x3d\x10\x29\x14\x8e\x0d\x83\x0b\x5a\x13\x99\xda\xff\x10\x84\x04\x8e\x7b\xd8\xdb\xe9\xf8\x59".as_ptr()
++    sol::address_of(b"\x8c\x97\x25\x8f\x4e\x24\x89\xf1\xbb\x3d\x10\x29\x14\x8e\x0d\x83\x0b\x5a\x13\x99\xda\xff\x10\x84\x04\x8e\x7b\xd8\xdb\xe9\xf8\x59")
+ }
+ 
+ fn system_program_id() -> u64 {
+-    b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".as_ptr()
++    sol::address_of(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+ }
+ 
+ /// Whether `token` is SPL Token or Token-2022; logs when it isn't.

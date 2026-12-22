@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Arith
+pub mod Rounding
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core_perc.crate.needs use kern-margin_req-returns-goal
+from Rattle.core_perc.crate.proofs.Arith use ceil-twice
+
+pub ruleset default_tactic = (auto)
+
+pub kern-margin_req-returns {𝓁} : kern-margin_req-returns-goal {𝓁}
+kern-margin_req-returns known =
+  ceil-twice known.args.eff known.args.mark known.args.bps known.mul_div_ceil.result known.mul_div_ceil-2.result
+    known.mul_div_ceil.ensures.covers known.mul_div_ceil-2.ensures.covers

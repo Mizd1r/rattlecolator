@@ -1,0 +1,1640 @@
+start 2026-12-22T12:32:52Z JOBS=5
+Stage 0
+    Updating crates.io index
+     Locking 1 package to highest Rust 1.99.0-nightly compatible version
+      Adding mimalloc v0.1.52 (RATTLE_BUILD/src/rattle/bootstrap/image/for-antt)
+ Downloading crates ...
+  Downloaded memchr v2.8.3
+  Downloaded autocfg v1.5.0
+  Downloaded num-bigint v0.4.6
+  Downloaded num-integer v0.1.47
+  Downloaded serde_core v1.0.229
+  Downloaded num-traits v0.2.19
+  Downloaded itoa v1.0.18
+  Downloaded serde_json v1.0.151
+  Downloaded zmij v1.0.23
+  Downloaded libc v0.2.189
+   Compiling libc v0.2.189
+   Compiling autocfg v1.5.0
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.151
+   Compiling itoa v1.0.18
+   Compiling antt-matches v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-matches)
+   Compiling memchr v2.8.3
+   Compiling antt-elab v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-elab)
+   Compiling antt v0.0.0 (RATTLE_BUILD/src/antt/crates/antt)
+   Compiling num-traits v0.2.19
+   Compiling antt-meter v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-meter)
+   Compiling mimalloc v0.1.52 (RATTLE_BUILD/src/rattle/bootstrap/image/for-antt)
+   Compiling antt-appendvec v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-appendvec)
+   Compiling antt-process-sys v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-process-sys)
+   Compiling num-integer v0.1.47
+   Compiling antt-bytes v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-bytes)
+   Compiling antt-terms v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-terms)
+   Compiling num-bigint v0.4.6
+   Compiling antt-ide v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-ide)
+   Compiling antt-values v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-values)
+   Compiling antt-judge v0.0.0 (RATTLE_BUILD/src/antt/kernels/judge)
+   Compiling antt-formats v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-formats)
+   Compiling antt-lsp v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-lsp)
+   Compiling antt-text v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-text)
+   Compiling antt-tree v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-tree)
+   Compiling antt-refiner v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-refiner)
+   Compiling antt-native v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-native)
+   Compiling antt-tactics v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-tactics)
+   Compiling antt-cli v0.0.0 (RATTLE_BUILD/src/antt/crates/antt-cli)
+    Finished `release` profile [optimized] target(s) in 18m 12s
+compiler/backend/abi/tables/assembly/src/Print.antt: note: this answer rests on 3 native extension(s) enabled (--allow-native-ext, or the project file) (`antt report` has more, under `trust`)
+Stage 1
+syntax: 509 batches
+names: core
+names: os
+names: access
+names: global
+names: alloc
+names: heap
+names: std
+names: std_lemmas
+names: goal_lemmas
+names: limits
+names: base
+names: encoding
+names: stack
+names: mir
+names: memo
+names: walk
+names: pool
+names: parallel
+names: types
+names: foreign
+names: layout
+names: object
+names: assembler
+names: adapters
+names: runtime
+names: hosted
+names: table_listings
+names: table_linking
+names: recipes
+names: tables
+names: x64_refinement
+names: x64_backend
+names: wide_run
+names: machine
+names: x64
+names: x64_support
+names: parts
+names: x64_theory
+names: x64_performs
+names: x86_processor
+names: assembler_theory
+names: o3_interface
+names: ids
+names: wide_limits
+names: mid
+names: o3_graph
+names: link
+names: linux
+names: runtime_theory
+names: x64_linking
+names: codegen
+names: mir_library
+names: link_prune
+names: field_order
+names: syntax
+names: expansion
+names: traits
+names: resolve
+names: link_versions
+names: file_header
+names: compiler_source
+names: sparse_file
+names: body
+names: known
+names: borrowck
+names: files
+names: held
+names: typeck
+names: elaborate
+names: engine
+names: interpreter
+names: lower
+names: lang_items
+names: driver
+names: cli
+names: bootstrap
+MIR: 2679 batches
+skipped 12607 core::num::elementary::lanes::of_wide: mismatched types
+skipped 12783 core::num::elementary::narrow::_::exp_m1: a macro declares a variable outside a block
+skipped 12784 core::num::elementary::narrow::_::sinh: a macro declares a variable outside a block
+skipped 12785 core::num::elementary::narrow::_::cosh: a macro declares a variable outside a block
+skipped 12786 core::num::elementary::narrow::_::tanh: a macro declares a variable outside a block
+skipped 12787 core::num::elementary::narrow::_::ln: a macro declares a variable outside a block
+skipped 12788 core::num::elementary::narrow::_::log2: a macro declares a variable outside a block
+skipped 12789 core::num::elementary::narrow::_::log10: a macro declares a variable outside a block
+skipped 12790 core::num::elementary::narrow::_::ln_1p: a macro declares a variable outside a block
+skipped 12791 core::num::elementary::narrow::_::asinh: a macro declares a variable outside a block
+skipped 12792 core::num::elementary::narrow::_::acosh: a macro declares a variable outside a block
+skipped 12793 core::num::elementary::narrow::_::atanh: a macro declares a variable outside a block
+skipped 12794 core::num::elementary::narrow::_::sin: a macro declares a variable outside a block
+skipped 12795 core::num::elementary::narrow::_::cos: a macro declares a variable outside a block
+skipped 12796 core::num::elementary::narrow::_::tan: a macro declares a variable outside a block
+skipped 12797 core::num::elementary::narrow::_::asin: a macro declares a variable outside a block
+skipped 12798 core::num::elementary::narrow::_::acos: a macro declares a variable outside a block
+skipped 12799 core::num::elementary::narrow::_::atan: a macro declares a variable outside a block
+skipped 12800 core::num::elementary::narrow::_::cbrt: a macro declares a variable outside a block
+skipped 12810 core::num::elementary::narrow::_::atan2: a macro declares a variable outside a block
+skipped 12811 core::num::elementary::narrow::_::hypot: a macro declares a variable outside a block
+skipped 12812 core::num::elementary::narrow::any_power: a macro declares a variable outside a block
+skipped 12814 core::num::elementary::narrow::_::powf: a macro declares a variable outside a block
+skipped 12816 core::num::elementary::narrow::_::atan2_nearest: a macro declares a variable outside a block
+skipped 12817 core::num::elementary::narrow::_::hypot_nearest: a macro declares a variable outside a block
+skipped 12838 core::num::elementary::nearest::_::exp_nearest: a macro declares a variable outside a block
+skipped 12839 core::num::elementary::nearest::_::ln_nearest: a macro declares a variable outside a block
+skipped 12840 core::num::elementary::nearest::_::exp_m1_nearest: a macro declares a variable outside a block
+skipped 12841 core::num::elementary::nearest::_::ln_1p_nearest: a macro declares a variable outside a block
+skipped 12842 core::num::elementary::nearest::_::tanh_nearest: a macro declares a variable outside a block
+skipped 12843 core::num::elementary::nearest::_::atanh_nearest: a macro declares a variable outside a block
+skipped 12844 core::num::elementary::nearest::_::asin_nearest: a macro declares a variable outside a block
+skipped 12845 core::num::elementary::nearest::_::acos_nearest: a macro declares a variable outside a block
+skipped 12846 core::num::elementary::nearest::_::atan_nearest: a macro declares a variable outside a block
+skipped 12912 core::num::nonzero::casts::_: its header is refused
+skipped 12913 core::num::nonzero::casts::_::Error: its header is refused
+skipped 12914 core::num::nonzero::casts::_::try_from: its header is refused
+skipped 1446 core::any::outline::_: a bound stays undecided
+skipped 1447 core::any::outline::table: a bound is ambiguous
+skipped 1628 core::array::tuples::_: its header is refused
+skipped 1629 core::array::tuples::_::from: its header is refused
+skipped 1630 core::array::tuples::_: its header is refused
+skipped 1631 core::array::tuples::_::from: its header is refused
+skipped 1632 core::array::tuples::_: its header is refused
+skipped 1633 core::array::tuples::_::from: its header is refused
+skipped 1634 core::array::tuples::_: its header is refused
+skipped 1635 core::array::tuples::_::from: its header is refused
+skipped 1636 core::array::tuples::_: its header is refused
+skipped 1637 core::array::tuples::_::from: its header is refused
+skipped 1638 core::array::tuples::_: its header is refused
+skipped 1639 core::array::tuples::_::from: its header is refused
+skipped 1640 core::array::tuples::_: its header is refused
+skipped 1641 core::array::tuples::_::from: its header is refused
+skipped 1642 core::array::tuples::_: its header is refused
+skipped 1643 core::array::tuples::_::from: its header is refused
+skipped 1644 core::array::tuples::_: its header is refused
+skipped 1645 core::array::tuples::_::from: its header is refused
+skipped 1646 core::array::tuples::_: its header is refused
+skipped 1647 core::array::tuples::_::from: its header is refused
+skipped 1648 core::array::tuples::_: its header is refused
+skipped 1649 core::array::tuples::_::from: its header is refused
+skipped 1650 core::array::tuples::_: its header is refused
+skipped 1651 core::array::tuples::_::from: its header is refused
+skipped 1652 core::array::tuples::_: its header is refused
+skipped 1653 core::array::tuples::_::from: its header is refused
+skipped 1654 core::array::tuples::_: its header is refused
+skipped 1655 core::array::tuples::_::from: its header is refused
+skipped 1656 core::array::tuples::_: its header is refused
+skipped 1657 core::array::tuples::_::from: its header is refused
+skipped 1658 core::array::tuples::_: its header is refused
+skipped 1659 core::array::tuples::_::from: its header is refused
+skipped 1660 core::array::tuples::_: its header is refused
+skipped 1661 core::array::tuples::_::from: its header is refused
+skipped 1662 core::array::tuples::_: its header is refused
+skipped 1663 core::array::tuples::_::from: its header is refused
+skipped 1664 core::array::tuples::_: its header is refused
+skipped 1665 core::array::tuples::_::from: its header is refused
+skipped 1666 core::array::tuples::_: its header is refused
+skipped 1667 core::array::tuples::_::from: its header is refused
+skipped 1668 core::array::tuples::_: its header is refused
+skipped 1669 core::array::tuples::_::from: its header is refused
+skipped 1670 core::array::tuples::_: its header is refused
+skipped 1671 core::array::tuples::_::from: its header is refused
+skipped 1672 core::array::tuples::_: its header is refused
+skipped 1673 core::array::tuples::_::from: its header is refused
+skipped 1674 core::array::tuples::_: its header is refused
+skipped 1675 core::array::tuples::_::from: its header is refused
+skipped 17060 core::lang::rust::impls::_::eq: a bound doesn't hold
+skipped 17063 core::lang::rust::impls::_::partial_cmp: a bound doesn't hold
+skipped 17065 core::lang::rust::impls::_::cmp: a bound doesn't hold
+skipped 17067 core::lang::rust::impls::_::hash: a bound doesn't hold
+skipped 18618 alloc::object::calls::_::call_once: a `dyn` may be passed by value
+skipped 18627 alloc::object::calls::_::call_once: a `dyn` may be passed by value
+skipped 18636 alloc::object::calls::_::call_once: a `dyn` may be passed by value
+skipped 18645 alloc::object::calls::_::call_once: a `dyn` may be passed by value
+skipped 21630 std::env::strings::home_dir: no such method
+skipped 22709 std::fmt::targets::_::fmt: nothing to dereference
+skipped 22711 std::fmt::targets::_::fmt: nothing to dereference
+skipped 23235 std::fs::directory::_::next_entry: no such member
+skipped 24757 std::object::streams::_::read: elaboration wrote a body that isn't well formed
+skipped 24758 std::object::streams::_::read_to_end: elaboration wrote a body that isn't well formed
+skipped 24759 std::object::streams::_::read_to_string: elaboration wrote a body that isn't well formed
+skipped 24760 std::object::streams::_::read_exact: elaboration wrote a body that isn't well formed
+skipped 24761 std::object::streams::_::read_vectored: elaboration wrote a body that isn't well formed
+skipped 24769 std::object::streams::_::fill_buf: elaboration wrote a body that isn't well formed
+skipped 24770 std::object::streams::_::consume: elaboration wrote a body that isn't well formed
+skipped 24771 std::object::streams::_::read_until: elaboration wrote a body that isn't well formed
+skipped 24772 std::object::streams::_::skip_until: elaboration wrote a body that isn't well formed
+skipped 24773 std::object::streams::_::read_line: elaboration wrote a body that isn't well formed
+skipped 24781 std::object::streams::_::seek: elaboration wrote a body that isn't well formed
+skipped 24782 std::object::streams::_::rewind: elaboration wrote a body that isn't well formed
+skipped 24783 std::object::streams::_::stream_position: elaboration wrote a body that isn't well formed
+skipped 24784 std::object::streams::_::seek_relative: elaboration wrote a body that isn't well formed
+skipped 24791 std::object::streams::_::write: elaboration wrote a body that isn't well formed
+skipped 24792 std::object::streams::_::flush: elaboration wrote a body that isn't well formed
+skipped 24793 std::object::streams::_::write_all: elaboration wrote a body that isn't well formed
+skipped 24794 std::object::streams::_::write_vectored: elaboration wrote a body that isn't well formed
+skipped 24804 std::object::text::_::fmt: mismatched types
+skipped 24815 std::object::text::_::fmt: mismatched types
+skipped 24889 std::object::text::_::write_str: elaboration wrote a body that isn't well formed
+skipped 24890 std::object::text::_::write_char: elaboration wrote a body that isn't well formed
+skipped 25246 std::os::linux::select: elaboration wrote a body that isn't well formed
+skipped 25553 std::os::unix::ffi::_::as_bytes: no such method
+skipped 26459 std::thread::ending::LATE: control flow in a static or a pattern's constant
+skipped 28747 std::net::dns::exchange::ask: a move out of an array that has a drop
+skipped 2896 core::future::references::_::poll: no such method
+skipped 30010 std::os::unix::net::address::SocketAddrExt::from_abstract_name: its header is refused
+skipped 30013 std::os::unix::net::address::_::from_abstract_name: its header is refused
+skipped 30020 std::rc::object::counts::unproved::_::downcast: no such method
+skipped 30195 std::sync::arc::object::counts::unproved::_::downcast: no such method
+skipped 30285 std::targets::_::to_target: nothing to dereference
+skipped 30288 std::targets::_::to_target: nothing to dereference
+skipped 30297 std::targets::_::to_target: nothing to dereference
+skipped 30300 std::targets::_::to_target: nothing to dereference
+skipped 30303 std::targets::_::to_target: nothing to dereference
+skipped 30306 std::targets::_::to_target: nothing to dereference
+skipped 30309 std::targets::_::to_target: nothing to dereference
+skipped 3815 core::iter::traits::_::next: elaboration wrote a body that isn't well formed
+skipped 3816 core::iter::traits::_::size_hint: mismatched types
+skipped 3817 core::iter::traits::_::nth: elaboration wrote a body that isn't well formed
+skipped 3822 core::iter::traits::_::next_back: elaboration wrote a body that isn't well formed
+skipped 3823 core::iter::traits::_::nth_back: elaboration wrote a body that isn't well formed
+skipped 3827 core::iter::traits::_::len: mismatched types
+skipped 8607 core::option::deref::_::to_target: nothing to dereference
+skipped 8610 core::option::deref::_::to_target: nothing to dereference
+skipped 8622 core::option::deref::_::to_target: nothing to dereference
+survey: 9844 items
+survey: 1 items
+survey: 13 items
+survey: 49 items
+survey: 104 items
+survey: 233 items
+survey: 427 items
+survey: 783 items
+survey: 1525 items
+survey: 2213 items
+survey: 3075 items
+survey: 3802 items
+survey: 4386 items
+survey: 4735 items
+survey: 4949 items
+survey: 4830 items
+survey: 4445 items
+survey: 4288 items
+survey: 4033 items
+survey: 4016 items
+survey: 3885 items
+survey: 3602 items
+survey: 3172 items
+survey: 3058 items
+survey: 2987 items
+survey: 2908 items
+survey: 2449 items
+survey: 2052 items
+survey: 1645 items
+survey: 1312 items
+survey: 1010 items
+survey: 869 items
+survey: 664 items
+survey: 525 items
+survey: 402 items
+survey: 298 items
+survey: 202 items
+survey: 119 items
+survey: 82 items
+survey: 61 items
+survey: 33 items
+survey: 15 items
+survey: 3 items
+11 functions aren't compiled, and overflow if they are called; RATTLE_BUILD/src/rattle/build/stage1/bootstrap.work/stubs lists them
+code: 418 pieces
+not compiled: core::num::_::mul_add
+not compiled: core::num::_::sqrt
+not compiled: core::num::casts::to_u128
+not compiled: core::num::floats::_::ceil
+not compiled: core::num::floats::_::floor
+not compiled: core::num::floats::_::round
+not compiled: core::num::floats::_::round_ties_even
+not compiled: core::num::floats::_::trunc
+not compiled: interpreter::language::floats::nearest
+not compiled: interpreter::language::operators::float_remainder
+Stage 2
+  core
+  os
+  access
+  global
+  alloc
+  heap
+  std
+  accepted
+  std_lemmas
+  goal_lemmas
+  limits
+  base
+  encoding
+  pool
+  parallel
+  antt
+  stack
+  mir
+  memo
+  walk
+  types
+  foreign
+  layout
+  object
+  assembler
+  adapters
+  runtime
+  hosted
+  table_listings
+  table_linking
+  recipes
+  tables
+  x64_refinement
+  x64_backend
+  wide_run
+  machine
+  x64
+  x64_support
+  parts
+  x64_theory
+  x64_performs
+  x86_processor
+  assembler_theory
+  o3_interface
+  ids
+  wide_limits
+  mid
+  o3_graph
+  link
+  linux
+  runtime_theory
+  x64_linking
+  codegen
+  mir_library
+  beside
+  x64_routines
+  assembly_theory
+  x64_assembly
+  assembled
+  evidence
+  lanes
+  image_theory
+  x64_asm
+  x64_assemble_theory
+  o3_bytes
+  wide_low
+  wide_x64_low
+  cells_theory
+  x64_layout_theory
+  o3_emission
+  refusal
+  image
+  bits_theory
+  support
+  low_func
+  abi_theory
+  x64_encode
+  x64_assemble
+  ids_func
+  block_order
+  equation
+  alloc_theory
+  low_pairs
+  x64_convention
+  x64_machine
+  x64_layout
+  hooks
+  o3_emit
+  equation_func
+  register_alloc
+  lanes_theory
+  mid_func
+  mid_flow
+  simplify_theory
+  mid_pairs
+  check_rename
+  check_reshape
+  lower_build
+  lower_theory
+  lower_kit
+  lower_ops
+  walk_theory
+  walk_rules
+  expand_theory
+  shallow
+  expand
+  idle_theory
+  counted_theory
+  loops
+  selected
+  select_base
+  lower_wordwise
+  vector_theory
+  vector
+  packs_theory
+  versions_theory
+  pipeline_theory
+  simplify
+  tails
+  assumed
+  columns_theory
+  columns
+  check_alloc
+  share
+  x64_halves
+  x64_double_theory
+  x64_double
+  x64_select_theory
+  x64_select
+  o3_passes
+  o3_given
+  o3_pipeline
+  o3_refinement
+  o3_tracking
+  o3_rules
+  o3_lanes
+  o3_words
+  o3_homes
+  to_mid
+  fallback
+  o3
+  profile
+  o3_worker
+  flat_ir
+  flat_stages
+  flat_machine
+  flat_rules
+  flat_emission
+  flat_sweeping
+  specializer_rules
+  specializer_passes
+  resume
+  inlined
+  recursion_outcome
+  recurred
+  folded
+  static_loads
+  base_slices
+  specializer
+  flat
+  rewrite
+  apply
+  pruned
+  pruning
+  specialized
+  specializing
+  one_thread
+  rewrite_theory
+  plain_atomics
+  mir_optimizer
+  recursion
+  backend
+  objects
+  field_order
+  syntax
+  expansion
+  traits
+  resolve
+  link_versions
+  link_prune
+  file_header
+  compiler_source
+  sparse_file
+  body
+  known
+  borrowck
+  files
+  held
+  typeck
+  elaborate
+  engine
+  interpreter
+  lower
+  lang_items
+  driver
+  cli
+  quote
+  drafts
+  statements
+  goals
+  logic_hashes
+  known_logic
+  derivation
+  descriptions
+  levels
+  proof_terms
+  validation
+  prover
+  rattle
+   Compiling libc v0.2.189
+   Compiling autocfg v1.5.0
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.151
+   Compiling antt-matches v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-matches)
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.18
+   Compiling antt-elab v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-elab)
+   Compiling antt-meter v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-meter)
+   Compiling num-traits v0.2.19
+   Compiling num-integer v0.1.47
+   Compiling antt-appendvec v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-appendvec)
+   Compiling antt-process-sys v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-process-sys)
+   Compiling num-bigint v0.4.6
+   Compiling antt-bytes v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-bytes)
+   Compiling antt-terms v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-terms)
+   Compiling antt-ide v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-ide)
+   Compiling antt-values v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-values)
+   Compiling antt-judge v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/kernels/judge)
+   Compiling antt-formats v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-formats)
+   Compiling antt-text v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-text)
+   Compiling antt-tree v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-tree)
+   Compiling antt-refiner v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-refiner)
+   Compiling antt-native v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-native)
+   Compiling antt-tactics v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image/antt/crates/antt-tactics)
+   Compiling antt-facade v0.0.0 (RATTLE_BUILD/src/rattle/build/cargo/image)
+    Finished `release` profile [optimized] target(s) in 16m 18s
+Stage 3
+  core
+  os
+  access
+  global
+  alloc
+  heap
+  std
+  accepted
+  std_lemmas
+  goal_lemmas
+  limits
+  base
+  encoding
+  pool
+  parallel
+  antt
+  stack
+  mir
+  memo
+  walk
+  types
+  foreign
+  layout
+  object
+  assembler
+  adapters
+  runtime
+  hosted
+  table_listings
+  table_linking
+  recipes
+  tables
+  x64_refinement
+  x64_backend
+  wide_run
+  machine
+  x64
+  x64_support
+  parts
+  x64_theory
+  x64_performs
+  x86_processor
+  assembler_theory
+  o3_interface
+  ids
+  wide_limits
+  mid
+  o3_graph
+  link
+  linux
+  runtime_theory
+  x64_linking
+  codegen
+  mir_library
+  beside
+  x64_routines
+  assembly_theory
+  x64_assembly
+  assembled
+  evidence
+  lanes
+  image_theory
+  x64_asm
+  x64_assemble_theory
+  o3_bytes
+  wide_low
+  wide_x64_low
+  cells_theory
+  x64_layout_theory
+  o3_emission
+  refusal
+  image
+  bits_theory
+  support
+  low_func
+  abi_theory
+  x64_encode
+  x64_assemble
+  ids_func
+  block_order
+  equation
+  alloc_theory
+  low_pairs
+  x64_convention
+  x64_machine
+  x64_layout
+  hooks
+  o3_emit
+  equation_func
+  register_alloc
+  lanes_theory
+  mid_func
+  mid_flow
+  simplify_theory
+  mid_pairs
+  check_rename
+  check_reshape
+  lower_build
+  lower_theory
+  lower_kit
+  lower_ops
+  walk_theory
+  walk_rules
+  expand_theory
+  shallow
+  expand
+  idle_theory
+  counted_theory
+  loops
+  selected
+  select_base
+  lower_wordwise
+  vector_theory
+  vector
+  packs_theory
+  versions_theory
+  pipeline_theory
+  simplify
+  tails
+  assumed
+  columns_theory
+  columns
+  check_alloc
+  share
+  x64_halves
+  x64_double_theory
+  x64_double
+  x64_select_theory
+  x64_select
+  o3_passes
+  o3_given
+  o3_pipeline
+  o3_refinement
+  o3_tracking
+  o3_rules
+  o3_lanes
+  o3_words
+  o3_homes
+  to_mid
+  fallback
+  o3
+  profile
+  o3_worker
+  flat_ir
+  flat_stages
+  flat_machine
+  flat_rules
+  flat_emission
+  flat_sweeping
+  specializer_rules
+  specializer_passes
+  resume
+  inlined
+  recursion_outcome
+  recurred
+  folded
+  static_loads
+  base_slices
+  specializer
+  flat
+  rewrite
+  apply
+  pruned
+  pruning
+  specialized
+  specializing
+  one_thread
+  rewrite_theory
+  plain_atomics
+  mir_optimizer
+  recursion
+  backend
+  objects
+  field_order
+  syntax
+  expansion
+  traits
+  resolve
+  link_versions
+  link_prune
+  file_header
+  compiler_source
+  sparse_file
+  body
+  known
+  borrowck
+  files
+  held
+  typeck
+  elaborate
+  engine
+  interpreter
+  lower
+  lang_items
+  driver
+  cli
+  quote
+  drafts
+  statements
+  goals
+  logic_hashes
+  known_logic
+  derivation
+  descriptions
+  levels
+  proof_terms
+  validation
+  prover
+  rattle
+Stage 4
+  core
+  os
+  access
+  global
+  alloc
+  heap
+  std
+  accepted
+  std_lemmas
+  goal_lemmas
+  limits
+  base
+  encoding
+  pool
+  parallel
+  antt
+  stack
+  mir
+  memo
+  walk
+  types
+  foreign
+  layout
+  object
+  assembler
+  adapters
+  runtime
+  hosted
+  table_listings
+  table_linking
+  recipes
+  tables
+  x64_refinement
+  x64_backend
+  wide_run
+  machine
+  x64
+  x64_support
+  parts
+  x64_theory
+  x64_performs
+  x86_processor
+  assembler_theory
+  o3_interface
+  ids
+  wide_limits
+  mid
+  o3_graph
+  link
+  linux
+  runtime_theory
+  x64_linking
+  codegen
+  mir_library
+  beside
+  x64_routines
+  assembly_theory
+  x64_assembly
+  assembled
+  evidence
+  lanes
+  image_theory
+  x64_asm
+  x64_assemble_theory
+  o3_bytes
+  wide_low
+  wide_x64_low
+  cells_theory
+  x64_layout_theory
+  o3_emission
+  refusal
+  image
+  bits_theory
+  support
+  low_func
+  abi_theory
+  x64_encode
+  x64_assemble
+  ids_func
+  block_order
+  equation
+  alloc_theory
+  low_pairs
+  x64_convention
+  x64_machine
+  x64_layout
+  hooks
+  o3_emit
+  equation_func
+  register_alloc
+  lanes_theory
+  mid_func
+  mid_flow
+  simplify_theory
+  mid_pairs
+  check_rename
+  check_reshape
+  lower_build
+  lower_theory
+  lower_kit
+  lower_ops
+  walk_theory
+  walk_rules
+  expand_theory
+  shallow
+  expand
+  idle_theory
+  counted_theory
+  loops
+  selected
+  select_base
+  lower_wordwise
+  vector_theory
+  vector
+  packs_theory
+  versions_theory
+  pipeline_theory
+  simplify
+  tails
+  assumed
+  columns_theory
+  columns
+  check_alloc
+  share
+  x64_halves
+  x64_double_theory
+  x64_double
+  x64_select_theory
+  x64_select
+  o3_passes
+  o3_given
+  o3_pipeline
+  o3_refinement
+  o3_tracking
+  o3_rules
+  o3_lanes
+  o3_words
+  o3_homes
+  to_mid
+  fallback
+  o3
+  profile
+  o3_worker
+  flat_ir
+  flat_stages
+  flat_machine
+  flat_rules
+  flat_emission
+  flat_sweeping
+  specializer_rules
+  specializer_passes
+  resume
+  inlined
+  recursion_outcome
+  recurred
+  folded
+  static_loads
+  base_slices
+  specializer
+  flat
+  rewrite
+  apply
+  pruned
+  pruning
+  specialized
+  specializing
+  one_thread
+  rewrite_theory
+  plain_atomics
+  mir_optimizer
+  recursion
+  backend
+  objects
+  field_order
+  syntax
+  expansion
+  traits
+  resolve
+  link_versions
+  link_prune
+  file_header
+  compiler_source
+  sparse_file
+  body
+  known
+  borrowck
+  files
+  held
+  typeck
+  elaborate
+  engine
+  interpreter
+  lower
+  lang_items
+  driver
+  cli
+  quote
+  drafts
+  statements
+  goals
+  logic_hashes
+  known_logic
+  derivation
+  descriptions
+  levels
+  proof_terms
+  validation
+  prover
+  rattle
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `tables::line::add_all` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `runtime::fills::fill_all` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `hosted::image::impl-Image::all_stubs` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `adapters::code::assemble` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `layout::table::impl-Table-a::instance#d2e178ebe203c94b` stays a call in `stack::machine::run#14bbc6871bb23c26` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#1e4259475e806343` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#2afc8e5966439dc8` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#53541c31de183b8f` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#82eda33ff4b70c4d` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#919fe5da5cf2b4c2` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#2cc3d3aada782d4d` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `x64_backend::call::impl-Codegen-a::pass_each_word` and 74 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-Iterator-for-Body-a::next` stays a call in `x64_backend::statement::impl-Codegen-a::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::read` stays a call in `codegen::scopes::add_body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `resume::shift::with_exits` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::read` stays a call in `resume::labels::begin_body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `to_mid::shared::wrapper::assemble` and 12 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `plain_atomics::bodies::plain_body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `static_loads::bodies::fold_body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `layout::table::impl-Table-a::instance#8eabe33528fbe47b` stays a call in `stack::machine::run#0077f5508e743f4f` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-Iterator-for-Body-a::next` stays a call in `specializer::decode::assigned::impl-Machine-Body-a-for-Watch::start` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `specializer::decode::statements::faults` stays a call in `specializer::decode::statements::impl-Machine-Body-a-for-Reader-a::start` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `specializer::decode::statements::open_any_switch` stays a call in `specializer::decode::statements::read_statements` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-Iterator-for-Body-a::next` stays a call in `mir_optimizer::passes::devirtualize::devirtualize` and 15 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::read` stays a call in `mir_optimizer::passes::control::impl-Control-b::body` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir_optimizer::passes::control::impl-Control-b::body` stays a call in `stack::machine::run#1da87f7e69f5ddb7` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir_optimizer::passes::propagate::bodies::impl-Propagator::branch` stays a call in `mir_optimizer::passes::propagate::bodies::impl-Machine-Body-b-for-Propagation-x-t::start` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `lower::emitter::impl-Emitter-a-f-e::finish` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `lower::built_in::impl-Context-a::built_ins_in` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `lower::built_in::call_pointer` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `interpreter::denotation::expressions::impl-Evaluator::binary` stays a call in `interpreter::machine::impl-Machine-a::run_to_end` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `interpreter::denotation::frame::impl-Frame-a::next_statement` stays a call in `interpreter::machine::impl-Machine-a::run_to_end` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `interpreter::machine::freeze::repeat_last` (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::emit::impl-Emitter::op` stays a call in `elaborate::emit::nesting::impl-Emitter::statements` (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_control` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_guard` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_lending` stays a call in `elaborate::walk::functions::impl-Walk-a::function` (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_matching` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_operand` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_place` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_statement` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::constant::impl-Iterator-for-Constants-a::next` stays a call in `goals::tables::impl-Plan-a::reading` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `driver::passes::locations::in_words` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `driver::passes::locations::in_words` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `prover::verdict::assuming::add_stand_ins` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `syntax::view::items::impl-Item-a::kind` stays a call in `statements::stating::summarize` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-crate-pack-Pack-a-for-Statement-a::read` stays a call in `proof_terms::resources::hands::impl-Builder-a::finish_hand` (the MIR optimizer: it recurses, or is too large for this call)
+Stage 5
+  core
+  os
+  access
+  global
+  alloc
+  heap
+  std
+  accepted
+  std_lemmas
+  goal_lemmas
+  limits
+  base
+  encoding
+  pool
+  parallel
+  antt
+  stack
+  mir
+  memo
+  walk
+  types
+  foreign
+  layout
+  object
+  assembler
+  adapters
+  runtime
+  hosted
+  table_listings
+  table_linking
+  recipes
+  tables
+  x64_refinement
+  x64_backend
+  wide_run
+  machine
+  x64
+  x64_support
+  parts
+  x64_theory
+  x64_performs
+  x86_processor
+  assembler_theory
+  o3_interface
+  ids
+  wide_limits
+  mid
+  o3_graph
+  link
+  linux
+  runtime_theory
+  x64_linking
+  codegen
+  mir_library
+  beside
+  x64_routines
+  assembly_theory
+  x64_assembly
+  assembled
+  evidence
+  lanes
+  image_theory
+  x64_asm
+  x64_assemble_theory
+  o3_bytes
+  wide_low
+  wide_x64_low
+  cells_theory
+  x64_layout_theory
+  o3_emission
+  refusal
+  image
+  bits_theory
+  support
+  low_func
+  abi_theory
+  x64_encode
+  x64_assemble
+  ids_func
+  block_order
+  equation
+  alloc_theory
+  low_pairs
+  x64_convention
+  x64_machine
+  x64_layout
+  hooks
+  o3_emit
+  equation_func
+  register_alloc
+  lanes_theory
+  mid_func
+  mid_flow
+  simplify_theory
+  mid_pairs
+  check_rename
+  check_reshape
+  lower_build
+  lower_theory
+  lower_kit
+  lower_ops
+  walk_theory
+  walk_rules
+  expand_theory
+  shallow
+  expand
+  idle_theory
+  counted_theory
+  loops
+  selected
+  select_base
+  lower_wordwise
+  vector_theory
+  vector
+  packs_theory
+  versions_theory
+  pipeline_theory
+  simplify
+  tails
+  assumed
+  columns_theory
+  columns
+  check_alloc
+  share
+  x64_halves
+  x64_double_theory
+  x64_double
+  x64_select_theory
+  x64_select
+  o3_passes
+  o3_given
+  o3_pipeline
+  o3_refinement
+  o3_tracking
+  o3_rules
+  o3_lanes
+  o3_words
+  o3_homes
+  to_mid
+  fallback
+  o3
+  profile
+  o3_worker
+  flat_ir
+  flat_stages
+  flat_machine
+  flat_rules
+  flat_emission
+  flat_sweeping
+  specializer_rules
+  specializer_passes
+  resume
+  inlined
+  recursion_outcome
+  recurred
+  folded
+  static_loads
+  base_slices
+  specializer
+  flat
+  rewrite
+  apply
+  pruned
+  pruning
+  specialized
+  specializing
+  one_thread
+  rewrite_theory
+  plain_atomics
+  mir_optimizer
+  recursion
+  backend
+  objects
+  field_order
+  syntax
+  expansion
+  traits
+  resolve
+  link_versions
+  link_prune
+  file_header
+  compiler_source
+  sparse_file
+  body
+  known
+  borrowck
+  files
+  held
+  typeck
+  elaborate
+  engine
+  interpreter
+  lower
+  lang_items
+  driver
+  cli
+  quote
+  drafts
+  statements
+  goals
+  logic_hashes
+  known_logic
+  derivation
+  descriptions
+  levels
+  proof_terms
+  validation
+  prover
+  rattle
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `tables::line::add_all` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `runtime::fills::fill_all` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `hosted::image::impl-Image::all_stubs` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `adapters::code::assemble` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `layout::table::impl-Table-a::instance#d2e178ebe203c94b` stays a call in `stack::machine::run#14bbc6871bb23c26` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#1e4259475e806343` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#2afc8e5966439dc8` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#53541c31de183b8f` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#82eda33ff4b70c4d` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::pack::check_after#919fe5da5cf2b4c2` stays a call in `mir::pending::impl-Pending-a::are_sound` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#2cc3d3aada782d4d` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `x64_backend::call::impl-Codegen-a::pass_each_word` and 74 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-Iterator-for-Body-a::next` stays a call in `x64_backend::statement::impl-Codegen-a::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `x64_backend::scopes::table::room_for` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `mir_library::mentions::add_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `mir_library::summary::impl-Counter::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::read` stays a call in `codegen::scopes::add_body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `codegen::copies::later::asked_by` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `o3_homes::survey::control::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `resume::shift::with_exits` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::read` stays a call in `resume::labels::begin_body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `resume::labels::begin_body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `resume::labels::begin_body` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `assembler::assembler::impl-Assembler::emit` stays a call in `to_mid::shared::wrapper::assemble` and 12 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `to_mid::place::filled::sizes` and 6 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `plain_atomics::bodies::plain_body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `plain_atomics::bodies::plain_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `recursion::owed::impl-Walk-a::body` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `recursion::turn::impl-Turner-h-a::statements` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `static_loads::bodies::fold_body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `static_loads::bodies::fold_body` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `pruning::emptying::check::body_selects` and 5 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `backend::fallbacks::add_called` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `specializing::offers::impl-Offers::add_hints` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `layout::table::impl-Table-a::instance#8eabe33528fbe47b` stays a call in `stack::machine::run#0077f5508e743f4f` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-Iterator-for-Body-a::next` stays a call in `specializer::decode::assigned::impl-Machine-Body-a-for-Watch::start` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `specializer::policy::inlining::cost_of` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `specializer::decode::statements::faults` stays a call in `specializer::decode::statements::impl-Machine-Body-a-for-Reader-a::start` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `specializer::decode::statements::open_any_switch` stays a call in `specializer::decode::statements::read_statements` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `objects::kept::impl-Kept::add` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `flat::from_mir::impl-Reader::body` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-Iterator-for-Body-a::next` stays a call in `mir_optimizer::passes::devirtualize::devirtualize` and 15 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::read` stays a call in `mir_optimizer::passes::control::impl-Control-b::body` and 7 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `mir_optimizer::checks::frame::body_room` and 59 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `mir_optimizer::passes::specialize::specialize#9f51ce0252398179` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir_optimizer::passes::control::impl-Control-b::body` stays a call in `stack::machine::run#1da87f7e69f5ddb7` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir_optimizer::passes::propagate::bodies::impl-Propagator::branch` stays a call in `mir_optimizer::passes::propagate::bodies::impl-Machine-Body-b-for-Propagation-x-t::start` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `lower::emitter::impl-Emitter-a-f-e::finish` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `lower::openings::impl-Rewriter::run` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `lower::built_in::call_pointer` and 3 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `lower::built_in::impl-Context-a::built_ins_in` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `lower::built_in::call_pointer` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `interpreter::denotation::expressions::impl-Evaluator::binary` stays a call in `interpreter::machine::impl-Machine-a::run_to_end` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `interpreter::denotation::frame::impl-Frame-a::next_statement` stays a call in `interpreter::machine::impl-Machine-a::run_to_end` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `core::iter::iterator::Iterator::nth#c06c04ac85725a00` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `interpreter::machine::freeze::repeat_last` (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::emit::impl-Emitter::op` stays a call in `elaborate::emit::nesting::impl-Emitter::statements` (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_control` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_guard` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_lending` stays a call in `elaborate::walk::functions::impl-Walk-a::function` (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_matching` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_operand` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_place` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `elaborate::walk::task::impl-Walk-a::perform_statement` stays a call in `elaborate::walk::functions::impl-Walk-a::function` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::constant::impl-Iterator-for-Constants-a::next` stays a call in `goals::tables::impl-Plan-a::reading` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `goals::mentions::has_wide_word` and 4 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `rattle::assembly::check_references` and 2 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::read` stays a call in `driver::back::mentions::add_of_body` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `driver::passes::locations::in_words` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `driver::passes::locations::in_words` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-BodyBuf::push` stays a call in `prover::verdict::assuming::add_stand_ins` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-FunctionRef-a::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-GenericArg::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Operand::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Place-a::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-Rvalue-a::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::rvalue::impl-crate-pack-Pack-a-for-VectorOp-a::write` stays a call in `prover::link::stubs::stub_of` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-IntTy::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::ty::impl-crate-pack-Pack-a-for-Ty::write` stays a call in `mir::list::impl-Pack-a-for-List-a-T::write#98285b84fb25789a` and 1 more (the MIR optimizer: it recurses, or is too large for this call)
+note: `syntax::view::items::impl-Item-a::kind` stays a call in `statements::stating::summarize` (the MIR optimizer: it recurses, or is too large for this call)
+note: `mir::body::impl-crate-pack-Pack-a-for-Statement-a::read` stays a call in `proof_terms::resources::hands::impl-Builder-a::finish_hand` (the MIR optimizer: it recurses, or is too large for this call)
+Stages 4 and 5 are equal. The compiler is build/rattle, and no theorem covers it.
+f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  build/rattle
+	Command being timed: "./bootstrap.sh"
+	User time (seconds): 53491.23
+	System time (seconds): 5752.85
+	Percent of CPU this job got: 443%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 3:42:36
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 7648796
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 5002
+	Minor (reclaiming a frame) page faults: 1745208089
+	Voluntary context switches: 7031041
+	Involuntary context switches: 3422694
+	Swaps: 0
+	File system inputs: 1883952
+	File system outputs: 22521656
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
+done 2026-12-22T16:15:29Z

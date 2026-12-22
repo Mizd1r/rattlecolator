@@ -1,0 +1,11 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb
+from std.Bool use cond
+
+-- What the pool's shares are worth to a depositor: insurance and what it has fronted, or the buffer.
+abbrev pub nav : ℕ → ℕ → ℕ → ℕ → ℕ
+nav kind insurance fronted buffer = cond (eqb kind 0) (insurance + fronted) buffer
+
+-- What the pool can pay out now: insurance, or the buffer.
+abbrev pub cash : ℕ → ℕ → ℕ → ℕ
+cash kind insurance buffer = cond (eqb kind 0) insurance buffer

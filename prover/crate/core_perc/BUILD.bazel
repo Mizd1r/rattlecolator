@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Percolator Core. The name `core` is the standard library's.
+rattle_library(
+    name = "core_perc",
+    deps = [
+        "//sol",
+        "@rattle//library/std",
+    ],
+)

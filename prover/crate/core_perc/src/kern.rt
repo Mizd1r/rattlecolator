@@ -1,0 +1,1192 @@
+// ---------------------------------------------------------------------------
+// Percolator Core kernels: risk, legs, waterfall, settlement and trading.
+// Line-by-line port of percolator-lean @ 2899161 `Percolator/Core/Kernels.lean`.
+// Function names follow Lean (snake_case). Same check order and error codes.
+//
+// Convention: a function that can fail returns an error code (0 = ok) or a
+// tuple (value, error). Overflow in the inner buckets (Lean `add_f`/`sub_f`)
+// and in mulDiv64 stops the program here (abort/panic) instead of code 0x18_0000_0000:
+// the transaction reverts entirely all the same, only the error code differs.
+// ---------------------------------------------------------------------------
+
+use sol::*;
+
+use super::cpi::*;
+use super::accounts::*;
+
+// ---- errors (LeanSVM.Err and PErr)
+pub const E_IXDATA: u64 = 0x3_0000_0000;
+pub const E_ACCDATA: u64 = 0x4_0000_0000;
+pub const E_SIG: u64 = 0x8_0000_0000;
+pub const E_INITED: u64 = 0x9_0000_0000;
+pub const E_KEYS: u64 = 0xb_0000_0000;
+pub const E_OWNER: u64 = 0x12_0000_0000;
+pub const E_OVERFLOW: u64 = 0x18_0000_0000;
+pub const E_UNINIT: u64 = 0xa_0000_0000;
+
+pub const E_MAGIC: u64 = 100;
+pub const E_STATUS: u64 = 101;
+pub const E_UNAUTH: u64 = 102;
+pub const E_PARAMS: u64 = 103;
+pub const E_ORACLE_CLAMP: u64 = 104;
+pub const E_ORACLE_NOT_STALE: u64 = 105;
+pub const E_ORACLE_STALE: u64 = 106;
+pub const E_MARGIN: u64 = 107;
+pub const E_FUNDS: u64 = 108;
+pub const E_ALIAS: u64 = 109;
+pub const E_MKT_MM: u64 = 110;
+pub const E_OWNER_MM: u64 = 111;
+pub const E_MINT_MM: u64 = 112;
+pub const E_VAULT_MM: u64 = 113;
+pub const E_OI_LIMIT: u64 = 114;
+pub const E_ADL: u64 = 115;
+pub const E_HEALTHY: u64 = 116;
+pub const E_NONZERO_OI: u64 = 118;
+pub const E_NONZERO: u64 = 119;
+pub const E_TOKPROG: u64 = 120;
+pub const E_SIDE: u64 = 121;
+pub const E_STALE_LEG: u64 = 122;
+pub const E_INSTR: u64 = 123;
+pub const E_PFL_FULL: u64 = 124;
+pub const E_LEG_NF: u64 = 125;
+pub const E_SAME_SLOT: u64 = 126;
+pub const E_DEX_MM: u64 = 127;
+pub const E_SYSPROG: u64 = 129;
+pub const E_EXEC_CLAMP: u64 = 130;
+pub const E_MATCHER: u64 = 131;
+
+// ---- Layout.lean constants
+pub const POS_SCALE: u64 = 1_000_000;
+pub const ADL_ONE: u64 = 1_000_000_000;
+pub const ADL_MIN: u64 = 1_000_000;
+pub const K_SCALE: u64 = 10_000;
+pub const BPS_DEN: u64 = 10_000;
+pub const K_ZERO: u64 = 0x4000000000000000;
+pub const PREM_ZERO: u64 = 0x4000000000000000;
+pub const MAX_PRICE: u64 = 1_000_000_000_000;
+pub const MAX_OI: u64 = 10_000_000_000_000;
+pub const MAX_MKT_NOTIONAL: u64 = 100_000_000_000_000_000;
+pub const MAX_RAW: u64 = 10_000_000_000_000_000;
+pub const MAX_STALENESS: u64 = 9_000;
+pub const MAX_LEGS: u64 = 8;
+pub const SLOTS_PER_8H: u64 = 72_000;
+pub const MAX_FUND_8H_BPS: u64 = 1_000;
+pub const MAX_PREM_WEIGHT_E6: u64 = 250_000;
+pub const U64MAX: u64 = 0xFFFFFFFFFFFFFFFF;
+
+pub const MAGIC_DEX: u64 = 0x58454450;
+pub const MAGIC_MARKET: u64 = 0x50544B4D;
+pub const MAGIC_PORTFOLIO: u64 = 0x4F4C4650;
+pub const MAGIC_CLOSED: u64 = 0x44454144;
+pub const MAGIC_MRET: u64 = 0x5445524D;
+
+pub const STATUS_ACTIVE: u64 = 0;
+pub const STATUS_WINDDOWN: u64 = 1;
+pub const STATUS_RESOLVED: u64 = 2;
+pub const SIDE_FLAT: u64 = 0;
+pub const SIDE_LONG: u64 = 1;
+pub const SIDE_SHORT: u64 = 2;
+
+pub const DEX_SIZE: u64 = 136;
+pub const MKT_SIZE: u64 = 464;
+pub const PFL_SIZE: u64 = 976;
+pub const PFL_HDR: u64 = 144;
+pub const LEG_SIZE: u64 = 104;
+
+// ---- Dex offsets
+pub const DX_VAULT_BUMP: u64 = 5;
+pub const DX_DECIMALS: u64 = 6;
+pub const DX_ALLOW_FREEZE: u64 = 7;
+pub const DX_QUOTE_MINT: u64 = 8;
+pub const DX_VAULT_PDA: u64 = 40;
+pub const DX_NEXT_MKT: u64 = 72;
+pub const DX_VBAL: u64 = 88;
+pub const DX_CAP: u64 = 96;
+pub const DX_INS: u64 = 104;
+pub const DX_RES: u64 = 112;
+pub const DX_REW: u64 = 120;
+pub const DX_BUF: u64 = 128;
+
+// ---- Market offsets
+pub const MK_STATUS: u64 = 4;
+pub const MK_MAX_FRONT: u64 = 6;
+pub const MK_ID: u64 = 8;
+pub const MK_DEX: u64 = 16;
+pub const MK_ORACLE_AUTH: u64 = 48;
+pub const MK_MARK: u64 = 80;
+pub const MK_LAST_ORACLE: u64 = 88;
+pub const MK_MAX_STALE: u64 = 112;
+pub const MK_IM: u64 = 128;
+pub const MK_MM: u64 = 136;
+pub const MK_LIQ_FEE: u64 = 144;
+pub const MK_TRADE_FEE: u64 = 152;
+pub const MK_MAX_MOVE: u64 = 160;
+pub const MK_MAX_OI: u64 = 168;
+pub const MK_RPOOL: u64 = 176;
+pub const MK_INS: u64 = 184;
+pub const MK_TOT_PNL: u64 = 192;
+pub const MK_OI_L: u64 = 208;
+pub const MK_OI_S: u64 = 216;
+pub const MK_RAW_L: u64 = 224;
+pub const MK_RAW_S: u64 = 232;
+pub const MK_ADL_L: u64 = 240;
+pub const MK_ADL_S: u64 = 248;
+pub const MK_K_L: u64 = 256;
+pub const MK_K_S: u64 = 264;
+pub const MK_RES_NUM: u64 = 272;
+pub const MK_RES_DEN: u64 = 280;
+pub const MK_ACTIVE_LEGS: u64 = 288;
+pub const MK_MIN_MM: u64 = 296;
+pub const MK_REWARD: u64 = 304;
+pub const MK_REW_RCPT: u64 = 312;
+pub const MK_FUND_CFG: u64 = 344;
+pub const MK_PREM: u64 = 352;
+pub const MK_FRONTED: u64 = 360;
+pub const MK_INS_AUTH: u64 = 368;
+pub const MK_BUFFER: u64 = 400;
+pub const MK_BUF_AUTH: u64 = 408;
+pub const MK_CUM_FRONTED: u64 = 440;
+pub const MK_CUM_REPAID: u64 = 448;
+pub const MK_CUM_BAD: u64 = 456;
+
+// ---- Portfolio offsets
+pub const PF_LOCKED: u64 = 16;
+pub const PF_DEX: u64 = 24;
+pub const PF_OWNER: u64 = 56;
+pub const PF_CAP: u64 = 88;
+pub const PF_TOT_MM: u64 = 96;
+pub const PF_TOT_IM: u64 = 104;
+pub const PF_MATCHER: u64 = 112;
+
+// ---- Leg offsets
+pub const LG_ACTIVE: u64 = 0;
+pub const LG_SIDE: u64 = 1;
+pub const LG_BANKRUPT: u64 = 2;
+pub const LG_POST_ORACLE: u64 = 3;
+pub const LG_MID: u64 = 8;
+pub const LG_MARKET: u64 = 16;
+pub const LG_RAW: u64 = 48;
+pub const LG_ENTRY_K: u64 = 56;
+pub const LG_POS_PNL: u64 = 64;
+pub const LG_CMM: u64 = 72;
+pub const LG_CIM: u64 = 80;
+pub const LG_REFRESH: u64 = 88;
+pub const LG_LOCKED: u64 = 96;
+
+// ---- heap: freshness context (FreshCtx) and trade arguments (TradeArgs)
+//   FR_N: number of markets in the array, FR_ARR: up to 8 market account indices,
+//   FR_TS/FR_TC: first index and number of trailing accounts.
+pub const FR_N: u64 = 0x3_0000_1000;
+pub const FR_ARR: u64 = 0x3_0000_1008;
+pub const FR_TS: u64 = 0x3_0000_1048;
+pub const FR_TC: u64 = 0x3_0000_1050;
+// TradeArgs: [mktKey ptr, mode, allowWideClose, qty, execPrice], 8 bytes each
+pub const TA_MKT: u64 = 0;
+pub const TA_MODE: u64 = 8;
+pub const TA_WIDE: u64 = 16;
+pub const TA_QTY: u64 = 24;
+pub const TA_PX: u64 = 32;
+pub const ARGS0: u64 = 0x3_0000_1080;
+pub const ARGS1: u64 = 0x3_0000_10c0;
+pub const ARGS2: u64 = 0x3_0000_1100;
+
+// ---- field access
+pub fn ld(p: u64, o: u64) -> u64 { load_u64(p.wrapping_add(o)) }
+pub fn st(p: u64, o: u64, v: u64) { store_u64(p.wrapping_add(o), v); }
+pub fn ld8(p: u64, o: u64) -> u64 { load_u8(p.wrapping_add(o)) as u64 }
+pub fn st8(p: u64, o: u64, v: u64) { store_u8(p.wrapping_add(o), v as u8); }
+/// Lean `add_f`: checked field addition (overflow = abort)
+pub fn inc(p: u64, o: u64, v: u64) { let a = p.wrapping_add(o); store_u64(a, load_u64(a) + v); }
+/// Lean `sub_f`: checked field subtraction (borrow = abort)
+pub fn dec(p: u64, o: u64, v: u64) { let a = p.wrapping_add(o); store_u64(a, load_u64(a) - v); }
+pub fn is_zero_key(p: u64) -> bool {
+    (load_u64(p) | load_u64(p.wrapping_add(8)) | load_u64(p.wrapping_add(16)) | load_u64(p.wrapping_add(24))) == 0
+}
+pub fn min64(a: u64, b: u64) -> u64 ensures { result ≡ min a b } { if a < b { a } else { b } }
+
+/// checkedAdd64 (ArithmeticOverflow)
+pub fn ck_add(a: u64, b: u64) -> (u64, u64) ensures ok { result.1 ≡ 0 → result.0 ≡ a + b } ensures refused { result.1 ≢ 0 → 2 ^ 64 ≤ a + b } {
+    if a > U64MAX - b { return (0, E_OVERFLOW); }
+    (a + b, 0)
+}
+
+// ---- LeanSVM.Math
+/// mulDiv64: ⌊a·b/d⌋; d = 0 or quotient ≥ 2^64 = abort
+pub fn mul_div(a: u64, b: u64, d: u64) -> u64 ensures floor { result ≡ a * b / d } ensures divisor { 0 < d } {
+    if d == 0 { abort(); }
+    if a == 0 || b == 0 { return 0; }
+    let q: u128 = (a as u128) * (b as u128) / (d as u128);
+    if q > (U64MAX as u128) { abort(); }
+    q as u64
+}
+/// mulDiv64Ceil: ⌈a·b/d⌉ (checkedAdd on the +1)
+pub fn mul_div_ceil(a: u64, b: u64, d: u64) -> u64 ensures divisor { 0 < d } ensures covers { a * b ≤ result * d } ensures tight { result * d < a * b + d } {
+    if d == 0 { abort(); }
+    if a == 0 || b == 0 { return 0; }
+    let p: u128 = (a as u128) * (b as u128);
+    let q: u128 = p / (d as u128);
+    if q > (U64MAX as u128) { abort(); }
+    if p % (d as u128) == 0 { q as u64 } else { (q as u64) + 1 }
+}
+pub fn mul_hi(a: u64, b: u64) -> u64 ensures { result ≡ a * b / 2 ^ 64 }
+                                     { (((a as u128) * (b as u128)) >> 64) as u64 }
+/// mulDiv64CeilSat
+pub fn mul_div_ceil_sat(a: u64, b: u64, d: u64) -> u64 ensures covers { 0 < d → (result ≡ 2 ^ 64 - 1) ⊎ (a * b ≤ result * d) } ensures tight { 0 < d → result * d < a * b + d } {
+    if mul_hi(a, b) >= d { return U64MAX; }
+    let q = mul_div(a, b, d);
+    if q == U64MAX { return U64MAX; }
+    if (a | b) <= 0xFFFFFFFF {
+        if (a * b) % d == 0 { q } else { q + 1 }
+    } else {
+        if q.wrapping_mul(d) == a.wrapping_mul(b) { q } else { q + 1 }
+    }
+}
+/// mulDiv64Sat
+pub fn mul_div_sat(a: u64, b: u64, d: u64) -> u64 ensures { 0 < d → result ≡ min (a * b / d) (2 ^ 64 - 1) } {
+    if mul_hi(a, b) >= d { return U64MAX; }
+    mul_div(a, b, d)
+}
+
+// ---- accounts
+/// checkOwnedMagic: owner = program (IllegalOwner), exact length (InvalidAccountData), magic
+pub fn check_owned_magic(i: u64, size: u64, magic: u64) -> u64 {
+    if !key_eq(owner(i), prog_key()) { return E_OWNER; }
+    if dlen(i) != size { return E_ACCDATA; }
+    if (load_u32(dat(i)) as u64) != magic { return E_MAGIC; }
+    0
+}
+
+pub fn spl_token_id() -> u64 {
+    sol::address_of(b"\x06\xdd\xf6\xe1\xd7\x65\xa1\x93\xd9\xcb\xe1\x46\xce\xeb\x79\xac\x1c\xb4\x85\xed\x5f\x5b\x37\x91\x3a\x8c\xf5\x85\x7e\xff\x00\xa9")
+}
+pub fn token_2022_id() -> u64 {
+    sol::address_of(b"\x06\xdd\xf6\xe1\xee\x75\x8f\xde\x18\x42\x5d\xbc\xe4\x6c\xcd\xda\xb6\x1a\xfc\x4d\x83\xb9\x0d\x27\xfe\xbd\xf9\x28\xd8\xa1\x8b\xfc")
+}
+/// checkTokenProg: SPL Token or Token-2022 (PErr.invalidTokenProg)
+pub fn check_token_prog(i: u64) -> u64 {
+    if key_eq(key(i), spl_token_id()) || key_eq(key(i), token_2022_id()) { 0 } else { E_TOKPROG }
+}
+/// checkSysProg (PErr.invalidSysProg)
+pub fn check_sys_prog(i: u64) -> u64 { if is_zero_key(key(i)) { 0 } else { E_SYSPROG } }
+
+/// checkDexVaultAndMint(dData, mint, vaultPda, tokProg) by account index
+pub fn check_dex_vault_and_mint(d: u64, mint: u64, vault: u64, tokp: u64) -> u64 {
+    if is_dup(tokp) || is_dup(mint) || is_dup(vault) { return E_ALIAS; }
+    let c = check_token_prog(tokp);
+    if c != 0 { return c; }
+    if !key_eq(key(mint), d.wrapping_add(DX_QUOTE_MINT)) { return E_MINT_MM; }
+    if !key_eq(key(vault), d.wrapping_add(DX_VAULT_PDA)) { return E_VAULT_MM; }
+    if !key_eq(owner(mint), key(tokp)) { return E_TOKPROG; }
+    if !key_eq(owner(vault), key(tokp)) { return E_TOKPROG; }
+    0
+}
+
+/// checkFundingCfg
+pub fn check_funding_cfg(cfg: u64) -> u64 {
+    if cfg != 0 {
+        let mf = (cfg >> 32) & 0xFFFF;
+        if !(mf >= 1 && mf <= MAX_FUND_8H_BPS) { return E_PARAMS; }
+    }
+    0
+}
+
+pub fn zero_words(base: u64, n_words: u64) {
+    let mut i: u64 = 0;
+    while i < n_words {
+        store_u64(base + 8 * i, 0);
+        i += 1;
+    }
+}
+
+/// checkOracleFresh
+pub fn check_oracle_fresh(m: u64, cur: u64) -> u64 {
+    let last = ld(m, MK_LAST_ORACLE);
+    let age = if cur >= last { cur - last } else { 0 };
+    if age <= ld(m, MK_MAX_STALE) { 0 } else { E_ORACLE_STALE }
+}
+
+/// sweepResolvedDust
+pub fn sweep_resolved_dust(d: u64, m: u64) {
+    if ld(m, MK_TOT_PNL) == 0 {
+        let has_ins = !is_zero_key(m.wrapping_add(MK_INS_AUTH));
+        let has_rew = !is_zero_key(m.wrapping_add(MK_REW_RCPT));
+        let dust = ld(m, MK_RPOOL);
+        if dust > 0 {
+            st(m, MK_RPOOL, 0);
+            dec(d, DX_RES, dust);
+            if has_ins {
+                inc(m, MK_INS, dust);
+                inc(d, DX_INS, dust);
+            } else if has_rew {
+                inc(m, MK_REWARD, dust);
+                inc(d, DX_REW, dust);
+            } else {
+                inc(m, MK_INS, dust);
+                inc(d, DX_INS, dust);
+            }
+        }
+        if ld8(m, MK_STATUS) == STATUS_RESOLVED {
+            st(m, MK_FRONTED, 0);
+            if !has_ins && has_rew {
+                let orphan = ld(m, MK_INS);
+                if orphan > 0 {
+                    st(m, MK_INS, 0);
+                    dec(d, DX_INS, orphan);
+                    inc(m, MK_REWARD, orphan);
+                    inc(d, DX_REW, orphan);
+                }
+            }
+            let has_buf = !is_zero_key(m.wrapping_add(MK_BUF_AUTH));
+            if !has_buf {
+                let ob = ld(m, MK_BUFFER);
+                if ob > 0 {
+                    if has_rew {
+                        st(m, MK_BUFFER, 0);
+                        dec(d, DX_BUF, ob);
+                        inc(m, MK_REWARD, ob);
+                        inc(d, DX_REW, ob);
+                    } else if has_ins {
+                        st(m, MK_BUFFER, 0);
+                        dec(d, DX_BUF, ob);
+                        inc(m, MK_INS, ob);
+                        inc(d, DX_INS, ob);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- portfolio legs
+pub fn leg_ptr(f: u64, idx: u64) -> u64 { f.wrapping_add(PFL_HDR).wrapping_add(idx.wrapping_mul(LEG_SIZE)) }
+
+/// findLegLoop: first active leg with marketId == mid, else MAX_LEGS
+pub fn find_leg(f: u64, mid: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < MAX_LEGS {
+        let lp = leg_ptr(f, i);
+        if ld8(lp, LG_ACTIVE) != 0 && ld(lp, LG_MID) == mid { return i; }
+        i += 1;
+    }
+    MAX_LEGS
+}
+
+pub fn find_empty_slot(f: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < MAX_LEGS {
+        if ld8(leg_ptr(f, i), LG_ACTIVE) == 0 { return i; }
+        i += 1;
+    }
+    MAX_LEGS
+}
+
+/// effQtyCeil
+pub fn eff_qty_ceil(raw_b: u64, oi: u64, raw: u64) -> u64 ensures bound { result ≤ raw_b } ensures covers { oi < raw → raw_b * oi ≤ result * raw } {
+    if raw == 0 { 0 } else if oi >= raw { raw_b } else { mul_div_ceil(raw_b, oi, raw) }
+}
+/// legCloseCap
+pub fn leg_close_cap(raw_b: u64, oi: u64, raw: u64) -> u64 ensures bound { result ≤ raw_b } ensures below { oi < raw → result * raw ≤ raw_b * oi } {
+    if raw == 0 { 0 } else if oi >= raw { raw_b } else { mul_div(raw_b, oi, raw) }
+}
+pub fn oi_side(m: u64, side: u64) -> u64 { if side == SIDE_LONG { ld(m, MK_OI_L) } else { ld(m, MK_OI_S) } }
+pub fn raw_side(m: u64, side: u64) -> u64 { if side == SIDE_LONG { ld(m, MK_RAW_L) } else { ld(m, MK_RAW_S) } }
+pub fn k_side(m: u64, side: u64) -> u64 { if side == SIDE_LONG { ld(m, MK_K_L) } else { ld(m, MK_K_S) } }
+/// sideEffQty
+pub fn side_eff_qty(m: u64, side: u64, raw_b: u64) -> u64 { eff_qty_ceil(raw_b, oi_side(m, side), raw_side(m, side)) }
+
+/// adlDustMargin
+pub fn adl_dust_margin(eff: u64, oi: u64, raw: u64) -> u64 {
+    if raw == 0 || oi >= raw || eff == 0 { 0 } else { (eff - 1) / 2_000_000 + 1 }
+}
+/// computeMarginReq
+pub fn margin_req(eff: u64, mark: u64, bps: u64) -> u64 ensures { eff * mark * bps ≤ result * 1000000 * 10000 } {
+    if eff == 0 { return 0; }
+    mul_div_ceil(mul_div_ceil(eff, mark, POS_SCALE), bps, BPS_DEN)
+}
+/// computeMarginWithAdlFloor (checkedAdd64 = abort)
+pub fn margin_adl_floor(eff: u64, oi: u64, raw: u64, mark: u64, bps: u64, floor: u64) -> u64 ensures at_least { eff * mark * bps ≤ result * 1000000 * 10000 } ensures floor { 0 < eff → floor ≤ result } {
+    if eff == 0 { return 0; }
+    let r = margin_req(eff, mark, bps) + adl_dust_margin(eff, oi, raw);
+    if r < floor { floor } else { r }
+}
+
+/// verifyLegFreshAgainstMkt (market account mi)
+pub fn verify_leg_fresh_against_mkt(f: u64, lp: u64, mi: u64, cur: u64, require_locked: bool) -> u64 {
+    if !key_eq(owner(mi), prog_key()) { return E_OWNER; }
+    if dlen(mi) != MKT_SIZE { return E_ACCDATA; }
+    let m = dat(mi);
+    if (load_u32(m) as u64) != MAGIC_MARKET { return E_MAGIC; }
+    let side = ld8(lp, LG_SIDE);
+    let ks = k_side(m, side);
+    let entry_k = ld(lp, LG_ENTRY_K);
+    let bk = ld8(lp, LG_BANKRUPT);
+    if bk == 0 || require_locked {
+        if bk != 0 { return E_MARGIN; }
+        if entry_k != ks { return E_STALE_LEG; }
+        if !(ld(m, MK_LAST_ORACLE) != cur || ld8(lp, LG_POST_ORACLE) == 1) { return E_STALE_LEG; }
+        let raw_b = ld(lp, LG_RAW);
+        let ois = oi_side(m, side);
+        let raws = raw_side(m, side);
+        let mark = ld(m, MK_MARK);
+        let min_mm = ld(m, MK_MIN_MM);
+        let eff = eff_qty_ceil(raw_b, ois, raws);
+        let mm0 = margin_adl_floor(eff, ois, raws, mark, ld(m, MK_MM), min_mm);
+        let exp_mm = if raw_b > 0 && mm0 < min_mm { min_mm } else { mm0 };
+        if ld(lp, LG_CMM) != exp_mm { return E_STALE_LEG; }
+        if require_locked {
+            let im0 = margin_adl_floor(eff, ois, raws, mark, ld(m, MK_IM), min_mm);
+            let exp_im = if raw_b > 0 && im0 < min_mm { min_mm } else { im0 };
+            if ld(lp, LG_CIM) != exp_im { return E_STALE_LEG; }
+        }
+    } else {
+        if !(entry_k > ks) { return E_STALE_LEG; }
+        let loss = mul_div_ceil_sat(ld(lp, LG_RAW), entry_k - ks, POS_SCALE * K_SCALE);
+        let (a1, e1) = ck_add(ld(lp, LG_POS_PNL), ld(f, PF_CAP));
+        if e1 != 0 { return e1; }
+        let (at, e2) = ck_add(a1, ld(lp, LG_LOCKED));
+        if e2 != 0 { return e2; }
+        if !(loss > at) { return E_STALE_LEG; }
+    }
+    0
+}
+
+/// verifyLegMktFresh: find the leg's market in FR_ARR, then in the trailing accounts (non-duplicates only)
+pub fn verify_leg_mkt_fresh(f: u64, lp: u64, cur: u64, require_locked: bool) -> u64 {
+    let lkey = lp.wrapping_add(LG_MARKET);
+    let n = load_u64(FR_N);
+    let mut found: u64 = U64MAX;
+    let mut i: u64 = 0;
+    while i < n {
+        let mi = load_u64(FR_ARR + 8 * i);
+        if key_eq(key(mi), lkey) { found = mi; break; }
+        i += 1;
+    }
+    if found == U64MAX {
+        let ts = load_u64(FR_TS);
+        let tc = load_u64(FR_TC);
+        let mut j: u64 = 0;
+        while j < tc {
+            let ai = ts + j;
+            if !is_dup(ai) && key_eq(key(ai), lkey) { found = ai; break; }
+            j += 1;
+        }
+    }
+    if found == U64MAX { return E_STALE_LEG; }
+    verify_leg_fresh_against_mkt(f, lp, found, cur, require_locked)
+}
+
+/// checkAllLegsFreshLoop (freshCtx always set)
+pub fn check_all_legs_fresh(f: u64, cur: u64, require_locked: bool) -> u64 {
+    let mut i: u64 = 0;
+    while i < MAX_LEGS {
+        let lp = leg_ptr(f, i);
+        if ld8(lp, LG_ACTIVE) != 0 && ld8(lp, LG_SIDE) != SIDE_FLAT {
+            if ld(lp, LG_REFRESH) != cur { return E_STALE_LEG; }
+            if require_locked {
+                if !(ld8(lp, LG_BANKRUPT) == 0 && ld(lp, LG_LOCKED) >= ld(lp, LG_CMM)) { return E_MARGIN; }
+            }
+            let e = verify_leg_mkt_fresh(f, lp, cur, require_locked);
+            if e != 0 { return e; }
+        }
+        i += 1;
+    }
+    0
+}
+
+/// requirePortfolioIm
+pub fn require_portfolio_im(f: u64, cur: u64) -> u64 {
+    let e = check_all_legs_fresh(f, cur, true);
+    if e != 0 { return e; }
+    let (tot, e2) = ck_add(ld(f, PF_CAP), ld(f, PF_LOCKED));
+    if e2 != 0 { return e2; }
+    if tot >= ld(f, PF_TOT_IM) { 0 } else { E_MARGIN }
+}
+
+/// findOrAllocLegSlot -> (slot, err)
+pub fn find_or_alloc_leg(f: u64, mkt_key: u64, mid: u64) -> (u64, u64) {
+    let ex = find_leg(f, mid);
+    if ex < MAX_LEGS {
+        if !key_eq(leg_ptr(f, ex) + LG_MARKET, mkt_key) { return (0, E_MKT_MM); }
+        return (ex, 0);
+    }
+    let empty = find_empty_slot(f);
+    if empty >= MAX_LEGS { return (0, E_PFL_FULL); }
+    let lp = leg_ptr(f, empty);
+    st8(lp, LG_ACTIVE, 1);
+    st8(lp, LG_SIDE, SIDE_FLAT);
+    st(lp, LG_MID, mid);
+    memcpy(lp.wrapping_add(LG_MARKET), mkt_key, 32);
+    st(lp, LG_RAW, 0);
+    st(lp, LG_ENTRY_K, K_ZERO);
+    st(lp, LG_POS_PNL, 0);
+    st(lp, LG_CMM, 0);
+    st(lp, LG_CIM, 0);
+    st(lp, LG_REFRESH, 0);
+    st(lp, LG_LOCKED, 0);
+    (empty, 0)
+}
+
+/// freeLegIfEmpty
+pub fn free_leg_if_empty(f: u64, slot_idx: u64) {
+    let lp = leg_ptr(f, slot_idx);
+    if ld8(lp, LG_ACTIVE) != 0 {
+        if ld8(lp, LG_SIDE) == SIDE_FLAT && ld(lp, LG_RAW) == 0 && ld(lp, LG_POS_PNL) == 0 && ld(lp, LG_LOCKED) == 0 {
+            zero_words(lp, LEG_SIZE / 8);
+        }
+    }
+}
+
+/// checkAllLegsFlatLoop
+pub fn check_all_legs_flat(f: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < MAX_LEGS {
+        let lp = leg_ptr(f, i);
+        if !(ld8(lp, LG_ACTIVE) == 0 && ld8(lp, LG_SIDE) == SIDE_FLAT) { return E_NONZERO; }
+        i += 1;
+    }
+    0
+}
+
+// ---- economic kernels
+/// deriveAdlU64
+pub fn derive_adl(oi: u64, raw: u64) -> u64 ensures { result ≤ 1000000000 } {
+    if raw == 0 || oi >= raw { return ADL_ONE; }
+    mul_div(ADL_ONE, oi, raw)
+}
+
+/// closeSingleLegSide (offsets of the side's OI, raw and ADL fields)
+pub fn close_single_leg_side(m: u64, oi_off: u64, raw_off: u64, adl_off: u64, raw_b: u64, wind_down: bool) -> u64 {
+    let oi = ld(m, oi_off);
+    let r = ld(m, raw_off);
+    if !wind_down {
+        let cap = leg_close_cap(raw_b, oi, r);
+        if !(oi == 0 || cap == 0) { return E_NONZERO_OI; }
+        if r < raw_b { return E_OVERFLOW; }
+        let r2 = r - raw_b;
+        st(m, raw_off, r2);
+        st(m, adl_off, derive_adl(oi, r2));
+    } else {
+        if r < raw_b { return E_OVERFLOW; }
+        let r2 = r - raw_b;
+        let red = if oi == 0 || r == 0 { 0 } else if raw_b == r { oi } else { mul_div(raw_b, oi, r) }; prove! { red ≤ oi };
+        if oi < red { return E_OVERFLOW; }
+        let oi2 = oi - red;
+        st(m, oi_off, oi2);
+        st(m, raw_off, r2);
+        st(m, adl_off, derive_adl(oi2, r2));
+    }
+    0
+}
+
+/// proportionalRawRedU64
+pub fn proportional_raw_red(qty: u64, raw_leg: u64, raw_side_v: u64, oi_side_v: u64) -> u64 ensures { result ≤ raw_leg } {
+    if oi_side_v == 0 || raw_side_v == 0 { return raw_leg; }
+    if oi_side_v == raw_side_v { return min64(qty, raw_leg); }
+    let c = mul_div_ceil(qty, raw_side_v, oi_side_v);
+    let r1 = if c == 0 { 1 } else { c };
+    min64(r1, raw_leg)
+}
+
+/// postAdlRawAddU64 -> (rawAdd, err)
+pub fn post_adl_raw_add(qty: u64, ois: u64, raws: u64) -> (u64, u64) ensures { result.1 ≡ 0 → qty ≤ result.0 } ensures exact { result.1 ≡ 0 → ois < raws → result.0 ≡ qty * raws / ois } {
+    if raws == 0 { return (qty, 0); }
+    if !(ois > 0) { return (0, E_ADL); }
+    if ois == raws { return (qty, 0); }
+    if !(ois < raws) { return (0, E_PARAMS); }
+    let r = mul_div(qty, raws, ois);
+    (if r < qty { qty } else { r }, 0)
+}
+
+/// proportionalOiForRawU64
+pub fn proportional_oi_for_raw(raw_close: u64, ois: u64, raws: u64) -> u64 ensures { result ≤ ois } {
+    if ois == 0 || raws == 0 { return 0; }
+    if ois == raws { return min64(raw_close, ois); }
+    let c = mul_div_ceil(raw_close, ois, raws);
+    let c1 = if c == 0 { 1 } else { c };
+    min64(c1, ois)
+}
+
+/// syncLegMargins
+pub fn sync_leg_margins(m: u64, f: u64, slot_idx: u64, cur: u64) {
+    let lp = leg_ptr(f, slot_idx);
+    let old_mm = ld(lp, LG_CMM);
+    let old_im = ld(lp, LG_CIM);
+    let side = ld8(lp, LG_SIDE);
+    let raw_b = ld(lp, LG_RAW);
+    let active = side != SIDE_FLAT && raw_b > 0;
+    let ois = oi_side(m, side);
+    let raws = raw_side(m, side);
+    let eff = if active { eff_qty_ceil(raw_b, ois, raws) } else { 0 };
+    let mark = ld(m, MK_MARK);
+    let min_mm = ld(m, MK_MIN_MM);
+    let mm0 = margin_adl_floor(eff, ois, raws, mark, ld(m, MK_MM), min_mm);
+    let im0 = margin_adl_floor(eff, ois, raws, mark, ld(m, MK_IM), min_mm);
+    let new_mm = if active && mm0 < min_mm { min_mm } else { mm0 };
+    let new_im = if active && im0 < min_mm { min_mm } else { im0 }; prove! { active ≡ true → (min_mm ≤ new_mm) × (min_mm ≤ new_im) };
+    let tmm = ld(f, PF_TOT_MM);
+    let tim = ld(f, PF_TOT_IM);
+    let base_mm = if tmm >= old_mm { tmm - old_mm } else { 0 };
+    let base_im = if tim >= old_im { tim - old_im } else { 0 };
+    st(f, PF_TOT_MM, base_mm + new_mm);
+    st(f, PF_TOT_IM, base_im + new_im);
+    st(lp, LG_CMM, new_mm);
+    st(lp, LG_CIM, new_im);
+    st(lp, LG_REFRESH, cur);
+    st8(lp, LG_BANKRUPT, 0);
+    st8(lp, LG_POST_ORACLE, if ld(m, MK_LAST_ORACLE) == cur { 1 } else { 0 });
+    let old_lock = ld(lp, LG_LOCKED);
+    if old_lock > new_mm {
+        let rel = old_lock - new_mm;
+        st(lp, LG_LOCKED, new_mm);
+        dec(f, PF_LOCKED, rel);
+        inc(f, PF_CAP, rel);
+    } else if new_mm > old_lock {
+        let need = new_mm - old_lock;
+        let free_cap = ld(f, PF_CAP);
+        let top = min64(need, free_cap); prove! { (top ≤ free_cap) × (old_lock + top ≤ new_mm) };
+        if top > 0 {
+            st(f, PF_CAP, free_cap - top);
+            inc(f, PF_LOCKED, top);
+            st(lp, LG_LOCKED, old_lock + top);
+        }
+    }
+}
+
+/// creditMarketFromLoser
+pub fn credit_market_from_loser(d: u64, m: u64, cap_deb: u64) {
+    let fronted = ld(m, MK_FRONTED);
+    let repay = min64(cap_deb, fronted);
+    if repay > 0 {
+        dec(m, MK_FRONTED, repay);
+        inc(m, MK_INS, repay);
+        inc(d, DX_INS, repay);
+        st(m, MK_CUM_REPAID, ld(m, MK_CUM_REPAID).wrapping_add(repay));
+    }
+    let to_r = cap_deb - repay; prove! { (repay + to_r ≡ cap_deb) × (repay ≤ fronted) };
+    if to_r > 0 {
+        inc(m, MK_RPOOL, to_r);
+        inc(d, DX_RES, to_r);
+    }
+}
+
+/// realizeFrontedPnl, returns the remaining posPnl
+pub fn realize_fronted_pnl(d: u64, m: u64, f: u64, pos_pnl: u64, r_pool: u64, tot_pnl: u64, avail_ins: u64) -> u64 {
+    let tot_avail = r_pool + avail_ins;
+    if tot_avail >= tot_pnl && pos_pnl <= tot_pnl {
+        let from_r = min64(pos_pnl, r_pool);
+        let from_ins = pos_pnl - from_r; prove! { (from_r + from_ins ≡ pos_pnl) × (from_r ≤ r_pool) × (from_ins ≤ avail_ins) };
+        if from_r > 0 {
+            dec(m, MK_RPOOL, from_r);
+            dec(d, DX_RES, from_r);
+        }
+        if from_ins > 0 {
+            dec(m, MK_INS, from_ins);
+            dec(d, DX_INS, from_ins);
+            inc(m, MK_FRONTED, from_ins);
+            st(m, MK_CUM_FRONTED, ld(m, MK_CUM_FRONTED).wrapping_add(from_ins));
+        }
+        inc(f, PF_CAP, pos_pnl);
+        inc(d, DX_CAP, pos_pnl);
+        dec(m, MK_TOT_PNL, pos_pnl);
+        return 0;
+    }
+    pos_pnl
+}
+
+/// realizeWinnerPnl, returns the remaining posPnl
+pub fn realize_winner_pnl(d: u64, m: u64, f: u64, pos_pnl: u64) -> u64 {
+    if pos_pnl == 0 { return 0; }
+    let r_pool = ld(m, MK_RPOOL);
+    let tot_pnl = ld(m, MK_TOT_PNL);
+    if ld8(m, MK_STATUS) != STATUS_ACTIVE { return pos_pnl; }
+    if r_pool >= tot_pnl && tot_pnl > 0 {
+        dec(m, MK_RPOOL, pos_pnl);
+        dec(d, DX_RES, pos_pnl);
+        inc(f, PF_CAP, pos_pnl);
+        inc(d, DX_CAP, pos_pnl);
+        dec(m, MK_TOT_PNL, pos_pnl);
+        return 0;
+    }
+    let mfb = load_u16(m.wrapping_add(MK_MAX_FRONT)) as u64;
+    if mfb > 0 && tot_pnl > 0 {
+        let ins = ld(m, MK_INS);
+        let fronted = ld(m, MK_FRONTED);
+        let nav = if ins > U64MAX - fronted { U64MAX } else { ins + fronted };
+        let cap_ins = if mfb == BPS_DEN { nav } else { mul_div(nav, mfb, BPS_DEN) };
+        let avail = if cap_ins > fronted { min64(cap_ins - fronted, ins) } else { 0 }; prove! { avail ≤ ins };
+        return realize_fronted_pnl(d, m, f, pos_pnl, r_pool, tot_pnl, avail);
+    }
+    pos_pnl
+}
+
+/// writeOffShortfall -> (sf, err)
+pub fn write_off_shortfall(d: u64, m: u64, sf: u64, allow_bankrupt: bool) -> (u64, u64) {
+    if sf == 0 { return (0, 0); }
+    if !allow_bankrupt { return (0, E_MARGIN); }
+    let buf = ld(m, MK_BUFFER);
+    let c = min64(sf, buf);
+    if c > 0 {
+        dec(m, MK_BUFFER, c);
+        dec(d, DX_BUF, c);
+        st(m, MK_CUM_BAD, ld(m, MK_CUM_BAD).wrapping_add(c));
+        credit_market_from_loser(d, m, c);
+    }
+    (sf, 0)
+}
+
+/// creditSatGain -> posPnl + gain
+pub fn credit_sat_gain(m: u64, pos_pnl: u64, raw_gain: u64) -> u64 {
+    let cur_tot = ld(m, MK_TOT_PNL);
+    let room = min64(U64MAX - pos_pnl, U64MAX - cur_tot);
+    let gain = min64(raw_gain, room); prove! { (gain ≤ raw_gain) × (cur_tot + gain < 2 ^ 64) × (pos_pnl + gain < 2 ^ 64) };
+    st(m, MK_TOT_PNL, cur_tot + gain);
+    pos_pnl + gain
+}
+
+/// updatePremiumEwma (blendPremium + fillPremium; Lean UInt64 arithmetic, no overflow at the bounds)
+pub fn update_premium_ewma(m: u64, qty: u64, exec_px: u64, mark: u64, oi_ref: u64) {
+    if exec_px == 0 || mark == 0 || oi_ref == 0 { return; }
+    let cfg = ld(m, MK_FUND_CFG);
+    if cfg == 0 { return; }
+    let diff = if exec_px >= mark { exec_px - mark } else { mark - exec_px };
+    let raw = diff.wrapping_mul(POS_SCALE) / mark;
+    let cap = ld(m, MK_MAX_MOVE).wrapping_mul(100);
+    let stored = ld(m, MK_PREM);
+    let raw_w = qty.wrapping_mul(POS_SCALE) / oi_ref;
+    let curp = if stored == 0 { PREM_ZERO } else { stored };
+    let mag = min64(raw, cap);
+    let sample = if exec_px >= mark { PREM_ZERO.wrapping_add(mag) } else { PREM_ZERO.wrapping_sub(mag) };
+    let w = min64(raw_w, MAX_PREM_WEIGHT_E6);
+    let blended = if sample >= curp {
+        curp.wrapping_add((sample - curp).wrapping_mul(w) / POS_SCALE)
+    } else {
+        curp.wrapping_sub((curp - sample).wrapping_mul(w) / POS_SCALE)
+    };
+    st(m, MK_PREM, blended);
+}
+
+/// settleFirewallLoss -> (posPnl', sf, err)
+pub fn settle_firewall_loss(d: u64, m: u64, f: u64, lp: u64, pos_pnl: u64, loss: u64, allow_bankrupt: bool) -> (u64, u64, u64) {
+    let burned = min64(loss, pos_pnl);
+    let pp1 = pos_pnl - burned;
+    if burned > 0 { dec(m, MK_TOT_PNL, burned); }
+    let rem1 = loss - burned;
+    let free_cap = ld(f, PF_CAP);
+    let free_deb = min64(rem1, free_cap);
+    if free_deb > 0 { st(f, PF_CAP, free_cap - free_deb); }
+    let rem2 = rem1 - free_deb;
+    let leg_lock = ld(lp, LG_LOCKED);
+    let lock_deb = min64(rem2, leg_lock); prove! { lock_deb ≡ min rem2 leg_lock };
+    if lock_deb > 0 {
+        st(lp, LG_LOCKED, leg_lock - lock_deb);
+        dec(f, PF_LOCKED, lock_deb);
+    }
+    let (sf, e) = write_off_shortfall(d, m, rem2 - lock_deb, allow_bankrupt);
+    if e != 0 { return (0, 0, e); }
+    let cap_deb = free_deb + lock_deb; prove! { (burned + cap_deb + (rem2 - lock_deb) ≡ loss) × (free_deb ≡ min rem1 free_cap) };
+    if cap_deb > 0 {
+        dec(d, DX_CAP, cap_deb);
+        credit_market_from_loser(d, m, cap_deb);
+    }
+    (pp1, sf, 0)
+}
+
+/// settleAndRefreshLeg -> (shortfall, err)
+pub fn settle_and_refresh_leg(d: u64, m: u64, f: u64, slot_idx: u64, cur: u64, allow_bankrupt: bool) -> (u64, u64) {
+    let lp = leg_ptr(f, slot_idx);
+    let side = ld8(lp, LG_SIDE);
+    let raw_b = ld(lp, LG_RAW);
+    let mut pos_pnl = ld(lp, LG_POS_PNL);
+    let mut shortfall: u64 = 0;
+    if side != SIDE_FLAT && raw_b > 0 {
+        let ks = k_side(m, side);
+        let entry_k = ld(lp, LG_ENTRY_K);
+        if ks > entry_k {
+            let g = mul_div_sat(raw_b, ks - entry_k, POS_SCALE * K_SCALE);
+            pos_pnl = credit_sat_gain(m, pos_pnl, g);
+        } else if entry_k > ks {
+            let loss = mul_div_ceil_sat(raw_b, entry_k - ks, POS_SCALE * K_SCALE);
+            let (pp2, sf2, e) = settle_firewall_loss(d, m, f, lp, pos_pnl, loss, allow_bankrupt);
+            if e != 0 { return (0, e); }
+            if sf2 > 0 {
+                if ld8(m, MK_STATUS) == STATUS_ACTIVE && ld(m, MK_BUFFER) == 0 {
+                    st8(m, MK_STATUS, STATUS_WINDDOWN);
+                }
+            }
+            pos_pnl = pp2;
+            shortfall = sf2;
+        }
+        st(lp, LG_ENTRY_K, ks);
+    }
+    pos_pnl = realize_winner_pnl(d, m, f, pos_pnl);
+    st(lp, LG_POS_PNL, pos_pnl);
+    sync_leg_margins(m, f, slot_idx, cur);
+    (shortfall, 0)
+}
+
+/// applyExecSpread (fl pays on ask, fs on bid)
+pub fn apply_exec_spread(m: u64, fl: u64, fs: u64, qty: u64, exec_px: u64, clamp: bool) -> u64 {
+    if exec_px == 0 { return 0; }
+    let mark = ld(m, MK_MARK);
+    if exec_px == mark { return 0; }
+    let diff = if exec_px > mark { exec_px - mark } else { mark - exec_px };
+    if clamp {
+        let max_slip = mul_div(mark, ld(m, MK_IM).wrapping_sub(ld(m, MK_MM)), BPS_DEN);
+        if !(diff <= max_slip) { return E_EXEC_CLAMP; }
+    }
+    let spread = mul_div_ceil(qty, diff, POS_SCALE);
+    if spread > 0 {
+        if exec_px > mark {
+            let cl = ld(fl, PF_CAP);
+            if !(cl >= spread) { return E_FUNDS; }
+            st(fl, PF_CAP, cl - spread);
+            inc(fs, PF_CAP, spread);
+        } else {
+            let cs = ld(fs, PF_CAP);
+            if !(cs >= spread) { return E_FUNDS; }
+            st(fs, PF_CAP, cs - spread);
+            inc(fl, PF_CAP, spread);
+        }
+    }
+    0
+}
+
+/// creditTradeFee
+pub fn credit_trade_fee(d: u64, m: u64, total_fee: u64) {
+    dec(d, DX_CAP, total_fee);
+    inc(m, MK_REWARD, total_fee);
+    inc(d, DX_REW, total_fee);
+}
+
+/// creditLegRaw
+pub fn credit_leg_raw(m: u64, f: u64, slot_idx: u64, target_side: u64, raw_add: u64, cur: u64) {
+    let lp = leg_ptr(f, slot_idx);
+    if ld8(lp, LG_SIDE) == SIDE_FLAT {
+        st8(lp, LG_SIDE, target_side);
+        st(lp, LG_ENTRY_K, k_side(m, target_side));
+        inc(m, MK_ACTIVE_LEGS, 1);
+    }
+    inc(lp, LG_RAW, raw_add);
+    sync_leg_margins(m, f, slot_idx, cur);
+}
+
+/// debitLegRaw
+pub fn debit_leg_raw(m: u64, f: u64, slot_idx: u64, raw_sub: u64, cur: u64) {
+    let lp = leg_ptr(f, slot_idx);
+    let rem = ld(lp, LG_RAW).wrapping_sub(raw_sub);
+    st(lp, LG_RAW, rem);
+    if rem == 0 {
+        st8(lp, LG_SIDE, SIDE_FLAT);
+        dec(m, MK_ACTIVE_LEGS, 1);
+    }
+    sync_leg_margins(m, f, slot_idx, cur);
+}
+
+/// sideCapAndRedU64 -> (red, err)
+pub fn side_cap_and_red(ois: u64, r_mkt: u64, r_leg: u64, qty: u64) -> (u64, u64) ensures { result.1 ≡ 0 → (0 < result.0) × (result.0 ≤ r_leg) × (result.0 ≤ r_mkt) × (qty ≤ ois) } {
+    if !(qty <= ois && r_leg > 0 && r_mkt > 0) { return (0, E_PARAMS); }
+    let cap = if ois == r_mkt { min64(r_leg, ois) } else { min64(mul_div(r_leg, ois, r_mkt), ois) };
+    if !(qty <= cap) { return (0, E_PARAMS); }
+    let red0 = proportional_raw_red(qty, r_leg, r_mkt, ois);
+    let red = if qty == cap { r_leg } else { red0 };
+    if !(red > 0 && r_leg >= red && r_mkt >= red) { return (0, E_PARAMS); }
+    (red, 0)
+}
+
+/// bilateralReduceCore
+pub fn bilateral_reduce_core(m: u64, fl: u64, fs: u64, slot_l: u64, slot_s: u64, qty: u64, red_l: u64, red_s: u64, cur: u64) -> u64 {
+    let oi_l = ld(m, MK_OI_L);
+    let oi_s = ld(m, MK_OI_S);
+    let rm_l = ld(m, MK_RAW_L);
+    let rm_s = ld(m, MK_RAW_S);
+    if !(qty <= oi_l && qty <= oi_s && red_l > 0 && red_s > 0 && rm_l >= red_l && rm_s >= red_s) { return E_PARAMS; }
+    let lp_l = leg_ptr(fl, slot_l);
+    let lp_s = leg_ptr(fs, slot_s);
+    let rl_l = ld(lp_l, LG_RAW);
+    let rl_s = ld(lp_s, LG_RAW);
+    if !(rl_l >= red_l && rl_s >= red_s && rm_l >= rl_l && rm_s >= rl_s) { return E_PARAMS; }
+    let oi_l2 = oi_l - qty;
+    let oi_s2 = oi_s - qty;
+    let rm_l0 = rm_l - red_l;
+    let rm_s0 = rm_s - red_s;
+    if !(oi_l2 <= rm_l0 && oi_s2 <= rm_s0) { return E_PARAMS; }
+    let rl_l2 = rl_l - red_l;
+    let rl_s2 = rl_s - red_s;
+    // requirePosRemEff = true (the only call, from tradeCore mode 1)
+    let mut red_l2 = red_l;
+    if rl_l2 > 0 {
+        let cap_l = leg_close_cap(rl_l2, oi_l2, rm_l0);
+        if rl_s2 > 0 {
+            if !(cap_l > 0) { return E_PARAMS; }
+        } else if cap_l == 0 {
+            red_l2 = rl_l;
+        }
+    }
+    let mut red_s2 = red_s;
+    if rl_s2 > 0 {
+        let cap_s = leg_close_cap(rl_s2, oi_s2, rm_s0);
+        if rl_l2 > 0 {
+            if !(cap_s > 0) { return E_PARAMS; }
+        } else if cap_s == 0 {
+            red_s2 = rl_s;
+        }
+    }
+    let rm_l2 = rm_l - red_l2;
+    let rm_s2 = rm_s - red_s2; prove! { (rm_l2 + red_l2 ≡ rm_l) × (rm_s2 + red_s2 ≡ rm_s) × (red_l2 ≤ rl_l) × (red_s2 ≤ rl_s) };
+    if !(oi_l2 <= rm_l2 && oi_s2 <= rm_s2) { return E_PARAMS; }
+    let adl_l = derive_adl(oi_l2, rm_l2);
+    let adl_s = derive_adl(oi_s2, rm_s2);
+    st(m, MK_OI_L, oi_l2);
+    st(m, MK_OI_S, oi_s2);
+    st(m, MK_RAW_L, rm_l2);
+    st(m, MK_RAW_S, rm_s2);
+    st(m, MK_ADL_L, adl_l);
+    st(m, MK_ADL_S, adl_s);
+    debit_leg_raw(m, fl, slot_l, red_l2, cur);
+    debit_leg_raw(m, fs, slot_s, red_s2, cur);
+    0
+}
+
+/// tradeCore (args: pointer to TradeArgs on the heap)
+pub fn trade_core(d: u64, m: u64, fl: u64, fs: u64, args: u64) -> u64 {
+    let mkt_key = ld(args, TA_MKT);
+    let mode = ld(args, TA_MODE);
+    let wide = ld(args, TA_WIDE);
+    let qty = ld(args, TA_QTY);
+    let exec_px = ld(args, TA_PX);
+    if !(qty > 0) { return E_PARAMS; }
+    let st0 = ld8(m, MK_STATUS);
+    let cur = slot();
+    let mid = ld(m, MK_ID);
+    if mode == 0 {
+        if st0 != STATUS_ACTIVE { return E_STATUS; }
+        let e0 = check_oracle_fresh(m, cur);
+        if e0 != 0 { return e0; }
+        let (slot_l, e1) = find_or_alloc_leg(fl, mkt_key, mid);
+        if e1 != 0 { return e1; }
+        let (slot_s, e2) = find_or_alloc_leg(fs, mkt_key, mid);
+        if e2 != 0 { return e2; }
+        let lp_l = leg_ptr(fl, slot_l);
+        let lp_s = leg_ptr(fs, slot_s);
+        let s_l = ld8(lp_l, LG_SIDE);
+        let s_s = ld8(lp_s, LG_SIDE);
+        if !(s_l == SIDE_FLAT || s_l == SIDE_LONG) { return E_SIDE; }
+        if !(s_s == SIDE_FLAT || s_s == SIDE_SHORT) { return E_SIDE; }
+        let (_, e3) = settle_and_refresh_leg(d, m, fl, slot_l, cur, false);
+        if e3 != 0 { return e3; }
+        let (_, e4) = settle_and_refresh_leg(d, m, fs, slot_s, cur, false);
+        if e4 != 0 { return e4; }
+        let e5 = apply_exec_spread(m, fl, fs, qty, exec_px, true);
+        if e5 != 0 { return e5; }
+        let oi_l = ld(m, MK_OI_L);
+        let oi_s = ld(m, MK_OI_S);
+        let r_l = ld(m, MK_RAW_L);
+        let r_s = ld(m, MK_RAW_S);
+        let max_oi = ld(m, MK_MAX_OI);
+        let (oi_l2, e6) = ck_add(oi_l, qty);
+        if e6 != 0 { return e6; }
+        let (oi_s2, e7) = ck_add(oi_s, qty);
+        if e7 != 0 { return e7; }
+        if !(oi_l2 <= max_oi && oi_s2 <= max_oi) { return E_OI_LIMIT; }
+        let mark = ld(m, MK_MARK);
+        let max_oi2 = if oi_l2 > oi_s2 { oi_l2 } else { oi_s2 };
+        let open_not = mul_div_ceil(max_oi2, mark, POS_SCALE);
+        if !(open_not <= MAX_MKT_NOTIONAL) { return E_OI_LIMIT; }
+        let (add_l, e8) = post_adl_raw_add(qty, oi_l, r_l);
+        if e8 != 0 { return e8; }
+        let (add_s, e9) = post_adl_raw_add(qty, oi_s, r_s);
+        if e9 != 0 { return e9; }
+        let (r_l2, e10) = ck_add(r_l, add_l);
+        if e10 != 0 { return e10; }
+        let (r_s2, e11) = ck_add(r_s, add_s);
+        if e11 != 0 { return e11; }
+        if !(r_l2 <= MAX_RAW && r_s2 <= MAX_RAW && oi_l2 <= r_l2 && oi_s2 <= r_s2) { return E_OI_LIMIT; }
+        let adl_l = derive_adl(oi_l2, r_l2);
+        let adl_s = derive_adl(oi_s2, r_s2);
+        let (nr_l, e12) = ck_add(ld(lp_l, LG_RAW), add_l);
+        if e12 != 0 { return e12; }
+        let (nr_s, e13) = ck_add(ld(lp_s, LG_RAW), add_s);
+        if e13 != 0 { return e13; }
+        if !(leg_close_cap(nr_l, oi_l2, r_l2) > 0 && leg_close_cap(nr_s, oi_s2, r_s2) > 0) { return E_PARAMS; }
+        let fee = margin_req(qty, mark, ld(m, MK_TRADE_FEE));
+        if fee > 0 {
+            let cl = ld(fl, PF_CAP);
+            let cs = ld(fs, PF_CAP);
+            if !(cl >= fee && cs >= fee) { return E_FUNDS; }
+            st(fl, PF_CAP, cl - fee);
+            st(fs, PF_CAP, cs - fee);
+            let (tf, e14) = ck_add(fee, fee);
+            if e14 != 0 { return e14; }
+            credit_trade_fee(d, m, tf);
+            update_premium_ewma(m, qty, exec_px, mark, max_oi2);
+        }
+        st(m, MK_OI_L, oi_l2);
+        st(m, MK_OI_S, oi_s2);
+        st(m, MK_RAW_L, r_l2);
+        st(m, MK_RAW_S, r_s2);
+        st(m, MK_ADL_L, adl_l);
+        st(m, MK_ADL_S, adl_s);
+        credit_leg_raw(m, fl, slot_l, SIDE_LONG, add_l, cur);
+        credit_leg_raw(m, fs, slot_s, SIDE_SHORT, add_s, cur);
+        let e15 = require_portfolio_im(fl, cur);
+        if e15 != 0 { return e15; }
+        return require_portfolio_im(fs, cur);
+    }
+    if mode == 1 {
+        if !(st0 == STATUS_ACTIVE || st0 == STATUS_WINDDOWN) { return E_STATUS; }
+        let slot_l = find_leg(fl, mid);
+        let slot_s = find_leg(fs, mid);
+        if !(slot_l < MAX_LEGS && slot_s < MAX_LEGS) { return E_LEG_NF; }
+        let lp_l = leg_ptr(fl, slot_l);
+        let lp_s = leg_ptr(fs, slot_s);
+        if !key_eq(lp_l.wrapping_add(LG_MARKET), mkt_key) { return E_MKT_MM; }
+        if !key_eq(lp_s.wrapping_add(LG_MARKET), mkt_key) { return E_MKT_MM; }
+        if !(ld8(lp_l, LG_SIDE) == SIDE_LONG && ld8(lp_s, LG_SIDE) == SIDE_SHORT) { return E_SIDE; }
+        let (_, e1) = settle_and_refresh_leg(d, m, fl, slot_l, cur, false);
+        if e1 != 0 { return e1; }
+        let (_, e2) = settle_and_refresh_leg(d, m, fs, slot_s, cur, false);
+        if e2 != 0 { return e2; }
+        let oi_l = ld(m, MK_OI_L);
+        let oi_s = ld(m, MK_OI_S);
+        let rl_l = ld(lp_l, LG_RAW);
+        let rl_s = ld(lp_s, LG_RAW);
+        let rm_l = ld(m, MK_RAW_L);
+        let rm_s = ld(m, MK_RAW_S);
+        let (red_l, e3) = side_cap_and_red(oi_l, rm_l, rl_l, qty);
+        if e3 != 0 { return e3; }
+        let (red_s, e4) = side_cap_and_red(oi_s, rm_s, rl_s, qty);
+        if e4 != 0 { return e4; }
+        let e5 = bilateral_reduce_core(m, fl, fs, slot_l, slot_s, qty, red_l, red_s, cur);
+        if e5 != 0 { return e5; }
+        let e6 = apply_exec_spread(m, fs, fl, qty, exec_px, wide == 0);
+        if e6 != 0 { return e6; }
+        let mark = ld(m, MK_MARK);
+        if exec_px != 0 && exec_px != mark {
+            let e7 = if exec_px > mark { require_portfolio_im(fs, cur) } else { require_portfolio_im(fl, cur) };
+            if e7 != 0 { return e7; }
+        }
+        free_leg_if_empty(fl, slot_l);
+        free_leg_if_empty(fs, slot_s);
+        return 0;
+    }
+    if mode == 2 || mode == 3 {
+        if !(st0 == STATUS_ACTIVE || st0 == STATUS_WINDDOWN) { return E_STATUS; }
+        if st0 == STATUS_ACTIVE {
+            let e0 = check_oracle_fresh(m, cur);
+            if e0 != 0 { return e0; }
+        }
+        let target = if mode == 2 { SIDE_LONG } else { SIDE_SHORT };
+        let ois = oi_side(m, target);
+        let rms = raw_side(m, target);
+        if !(ois > 0 && qty <= ois) { return E_PARAMS; }
+        let slot_sell = find_leg(fl, mid);
+        if !(slot_sell < MAX_LEGS) { return E_LEG_NF; }
+        let lp_sell = leg_ptr(fl, slot_sell);
+        if !key_eq(lp_sell.wrapping_add(LG_MARKET), mkt_key) { return E_MKT_MM; }
+        if ld8(lp_sell, LG_SIDE) != target { return E_SIDE; }
+        let (slot_buy, e1) = find_or_alloc_leg(fs, mkt_key, mid);
+        if e1 != 0 { return e1; }
+        let lp_buy = leg_ptr(fs, slot_buy);
+        let s_buy = ld8(lp_buy, LG_SIDE);
+        if !(s_buy == SIDE_FLAT || s_buy == target) { return E_SIDE; }
+        let (_, e2) = settle_and_refresh_leg(d, m, fl, slot_sell, cur, false);
+        if e2 != 0 { return e2; }
+        let (_, e3) = settle_and_refresh_leg(d, m, fs, slot_buy, cur, false);
+        if e3 != 0 { return e3; }
+        let r_sell = ld(lp_sell, LG_RAW);
+        let (xfer, e4) = side_cap_and_red(ois, rms, r_sell, qty);
+        if e4 != 0 { return e4; }
+        let r_sell2 = r_sell - xfer;
+        if r_sell2 > 0 {
+            if !(leg_close_cap(r_sell2, ois, rms) > 0) { return E_PARAMS; }
+        }
+        debit_leg_raw(m, fl, slot_sell, xfer, cur);
+        let e5 = if mode == 2 { apply_exec_spread(m, fs, fl, qty, exec_px, true) } else { apply_exec_spread(m, fl, fs, qty, exec_px, true) };
+        if e5 != 0 { return e5; }
+        let mark = ld(m, MK_MARK);
+        let fee = margin_req(qty, mark, ld(m, MK_TRADE_FEE));
+        if fee > 0 {
+            let cb = ld(fs, PF_CAP);
+            if !(cb >= fee) { return E_FUNDS; }
+            st(fs, PF_CAP, cb - fee);
+            credit_trade_fee(d, m, fee);
+            update_premium_ewma(m, qty, exec_px, mark, ois);
+        }
+        credit_leg_raw(m, fs, slot_buy, target, xfer, cur);
+        let e6 = require_portfolio_im(fs, cur);
+        if e6 != 0 { return e6; }
+        if exec_px != 0 && exec_px != mark {
+            let seller_paid = (mode == 2 && exec_px < mark) || (mode == 3 && exec_px > mark);
+            if seller_paid {
+                let e7 = require_portfolio_im(fl, cur);
+                if e7 != 0 { return e7; }
+            }
+        }
+        free_leg_if_empty(fl, slot_sell);
+        return 0;
+    }
+    E_PARAMS
+}
+
+/// legCloseCapU64
+pub fn leg_close_cap_u64(m: u64, f: u64, mid: u64, target: u64) -> u64 {
+    let s = find_leg(f, mid);
+    if s >= MAX_LEGS { return 0; }
+    let lp = leg_ptr(f, s);
+    if ld8(lp, LG_SIDE) != target { return 0; }
+    let r_leg = ld(lp, LG_RAW);
+    if r_leg == 0 { return 0; }
+    let ois = oi_side(m, target);
+    let raws = raw_side(m, target);
+    if ois == 0 || raws == 0 { return 0; }
+    if ois == raws { return min64(r_leg, ois); }
+    min64(mul_div(r_leg, ois, raws), ois)
+}
+
+/// tradeNettedCore (mode 4): fbuyer buys qty from fseller
+pub fn trade_netted_core(d: u64, m: u64, fbuyer: u64, fseller: u64, args: u64) -> u64 {
+    let qty = ld(args, TA_QTY);
+    if !(qty > 0) { return E_PARAMS; }
+    let mid = ld(m, MK_ID);
+    let close_b = leg_close_cap_u64(m, fbuyer, mid, SIDE_SHORT);
+    let close_s = leg_close_cap_u64(m, fseller, mid, SIDE_LONG);
+    let c_both = min64(qty, min64(close_b, close_s));
+    let sub = if args == ARGS1 { ARGS2 } else { ARGS1 };
+    st(sub, TA_MKT, ld(args, TA_MKT));
+    st(sub, TA_PX, ld(args, TA_PX));
+    if c_both > 0 {
+        st(sub, TA_MODE, 1);
+        st(sub, TA_WIDE, ld(args, TA_WIDE));
+        st(sub, TA_QTY, c_both);
+        let e = trade_core(d, m, fseller, fbuyer, sub);
+        if e != 0 { return e; }
+    }
+    let rem1 = qty - c_both;
+    let mut rem2 = rem1;
+    if rem1 > 0 {
+        let rem_s = leg_close_cap_u64(m, fseller, mid, SIDE_LONG);
+        let rem_b = leg_close_cap_u64(m, fbuyer, mid, SIDE_SHORT);
+        if rem_s > 0 {
+            let c = min64(rem1, rem_s);
+            st(sub, TA_MODE, 2);
+            st(sub, TA_QTY, c);
+            let e = trade_core(d, m, fseller, fbuyer, sub);
+            if e != 0 { return e; }
+            rem2 = rem1 - c;
+        } else if rem_b > 0 {
+            let c = min64(rem1, rem_b);
+            st(sub, TA_MODE, 3);
+            st(sub, TA_QTY, c);
+            let e = trade_core(d, m, fbuyer, fseller, sub);
+            if e != 0 { return e; }
+            rem2 = rem1 - c;
+        }
+    }
+    if rem2 > 0 {
+        st(sub, TA_MODE, 0);
+        st(sub, TA_QTY, rem2);
+        let e = trade_core(d, m, fbuyer, fseller, sub);
+        if e != 0 { return e; }
+    }
+    0
+}

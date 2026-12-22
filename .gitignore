@@ -10,3 +10,4 @@ results/logs/*.tmp
 *keypair*.json
 node_modules/
 __pycache__/
+/prover/out/

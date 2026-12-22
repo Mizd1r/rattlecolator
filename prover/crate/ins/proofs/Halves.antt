@@ -1,0 +1,25 @@
+-- half_den is ⌈(a + b) / 2⌉, computed without the sum's overflow. No axioms.
+
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bits use
+    bit_and-le_left, bit_and-le_right, bit_and-two-pow-sub-one, bit_or-add-bit_and, bit_or-lt-two-pow
+from std.Path use ◌≡◌
+
+abbrev pub half : ℕ → ℕ → ℕ
+half a b = a / 2 + b / 2 + bit_or (bit_and a 1) (bit_and b 1)
+
+pub low-bit : (n : ℕ) → bit_and n 1 ≡ n % 2
+low-bit n = bit_and-two-pow-sub-one 1 n
+
+pub half-low : (a b : ℕ) → a + b ≤ 2 * half a b
+half-low a b =
+  let x : ℕ = bit_and a 1 in
+  let y : ℕ = bit_and b 1 in
+  omega (low-bit a, low-bit b, bit_or-add-bit_and x y, bit_and-le_left x y, bit_and-le_right x y)
+
+pub half-high : (a b : ℕ) → 2 * half a b ≤ a + b + 1
+half-high a b =
+  let x : ℕ = bit_and a 1 in
+  let y : ℕ = bit_and b 1 in
+  let small : bit_or x y < 2 = bit_or-lt-two-pow 1 x y (omega (low-bit a)) (omega (low-bit b)) in
+  omega (low-bit a, low-bit b, bit_or-add-bit_and x y, small)
